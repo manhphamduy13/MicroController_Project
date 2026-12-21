@@ -1,0 +1,73 @@
+% Biên dịch bằng pdfLaTeX (chạy 2 lần để cập nhật đủ Mục lục, Danh sách hình/bảng và \Cref):
+%   cd report
+%   pdflatex -interaction=nonstopmode report.tex
+%   pdflatex -interaction=nonstopmode report.tex
+\documentclass[oneside,final]{hcmut-report-vi}
+\usepackage{codespace}
+
+% Encodings & Symbols
+\usepackage{gensymb,textcomp}
+
+% Better tables
+\usepackage{array,longtable,multicol,multirow,siunitx,tabularx}
+
+% Better enum
+\usepackage{enumitem}
+
+% Graphics
+\usepackage{caption,float}
+\captionsetup{justification=justified,singlelinecheck=true}
+\usepackage[export]{adjustbox}
+
+% References
+\usepackage[nameinlink]{cleveref}
+
+% ===================================================
+% THÔNG TIN TRANG BÌA (COVER CONFIGURATION)
+% ===================================================
+\coursename{Vi xử lý -- Vi điều khiển (CO3009)}
+\reporttype{Báo cáo Bài tập lớn}
+\title{Hệ thống đèn giao thông hai tuyến đường trên board XNUCLEO-F103RB}
+% TODO: Thay bằng họ tên giảng viên hướng dẫn chính xác nếu cần
+\advisor{Giảng viên hướng dẫn bộ môn CO3009}
+\stuname{\begin{tabular}[t]{@{}l@{}}Phạm Duy Mạnh -- 2414109 \\ Đoàn Hiếu Minh -- 2412036\end{tabular}}
+
+% ===================================================
+% NỘI DUNG CHÍNH
+% ===================================================
+\begin{document}
+
+\coverpage
+
+% Tạo mục lục và các danh sách
+\pagenumbering{roman}
+\tableofcontents
+\listoffigures
+\listoftables
+\clearpage
+
+% Nội dung các chương (mỗi thành viên phụ trách file riêng trong sections/)
+\pagenumbering{arabic}
+\pagestyle{fancy}
+
+\input{sections/01_intro}
+\clearpage
+
+\input{sections/02_hardware}
+\clearpage
+
+\input{sections/03_architecture_scheduler}
+\clearpage
+
+\input{sections/04_modules_fsm}
+\clearpage
+
+\input{sections/05_testing_results}
+\clearpage
+
+\input{sections/06_conclusion}
+\clearpage
+
+\input{sections/07_references}
+
+\end{document}

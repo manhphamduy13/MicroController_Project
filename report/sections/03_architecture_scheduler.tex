@@ -1,0 +1,157 @@
+\section{Kiến trúc phần mềm và bộ lập lịch O(1)}
+\label{sec:scheduler}
+
+\subsection{Kiến trúc phân tầng và cô lập HAL}
+\label{subsec:layered-arch}
+
+Firmware chạy trên STM32F103RB được tách thành bốn tầng rõ rệt: Hardware HAL do STM32CubeMX sinh ra (\texttt{GPIO}, \texttt{I2C1}, \texttt{TIM2}, \texttt{USART2}), bộ lập lịch hợp tác (\texttt{scheduler.c}), các module hỗ trợ ngoại vi (\texttt{software\_timer.c}, \texttt{button.c}, \texttt{traffic\_light.c}, \texttt{dht20.c}, \texttt{lcd.c}), và tầng máy trạng thái ứng dụng (\texttt{fsm\_automatic.c}, \texttt{fsm\_manual.c}, \texttt{fsm\_tuning.c}). Các module giao tiếp theo chiều từ trên xuống. Dữ liệu dùng chung như trạng thái hệ thống \texttt{g\_status}, thời lượng pha và kết quả đo nhiệt ẩm nằm gọn trong \texttt{global.h}/\texttt{global.c}.
+
+Ranh giới nghiêm ngặt nhất của thiết kế này là cô lập hoàn toàn lời gọi \texttt{HAL\_*}. Cả \texttt{scheduler.c} lẫn ba tệp \texttt{fsm\_*.c} đều không chứa bất kỳ hàm HAL nào. Chỉ tầng driver (\texttt{button.c}, \texttt{traffic\_light.c}, \texttt{dht20.c}, \texttt{lcd.c}) và tệp khởi động \texttt{main.c} mới chạm tới thanh ghi hoặc ngoại vi qua HAL. Cách tách này giúp logic điều khiển đèn sạch sẽ. Đổi board hay đảo chân mạch \texttt{ACLAB\_HCMUT}, ta chỉ cần chỉnh lại macro chân trong \texttt{global.h} và bảng tín hiệu ở \texttt{traffic\_light.c}, không phải sửa một dòng FSM nào.
+
+\begin{figure}[H]
+    \centering
+    \begin{tikzpicture}[
+        layer/.style={
+            rectangle, rounded corners=3pt, draw=black!75, thick,
+            minimum width=13.2cm, minimum height=1.05cm,
+            align=center, font=\small
+        },
+        arr/.style={->, >=latex, thick, draw=black!70}
+    ]
+        \node[layer, fill=blue!8] (fsm) at (0,0) {
+            \textbf{Tầng máy trạng thái (FSM)} --- \texttt{fsm\_automatic.c}, \texttt{fsm\_manual.c}, \texttt{fsm\_tuning.c}\\
+            \footnotesize Không gọi \texttt{HAL\_*}; chỉ đọc nút, kiểm tra timer và gọi API đèn
+        };
+        \node[layer, fill=green!8] (mod) at (0,-1.55) {
+            \textbf{Module hỗ trợ} --- \texttt{software\_timer.c}, \texttt{button.c}, \texttt{traffic\_light.c}, \texttt{dht20.c}, \texttt{lcd.c}\\
+            \footnotesize Chống dội nút, bảng đèn an toàn, I2C non-blocking, định thời mềm
+        };
+        \node[layer, fill=orange!10] (sch) at (0,-3.10) {
+            \textbf{Bộ lập lịch hợp tác O(1)} --- \texttt{scheduler.c}\\
+            \footnotesize Hàng đợi trễ mảng tĩnh (\texttt{SCH\_MAX\_TASKS = 20}), khóa vùng găng \texttt{PRIMASK}
+        };
+        \node[layer, fill=gray!12] (hal) at (0,-4.65) {
+            \textbf{Hardware HAL / Phần cứng} --- \texttt{main.c}, \texttt{TIM2} (10 ms), \texttt{GPIO}, \texttt{I2C1}, \texttt{USART2}\\
+            \footnotesize Lớp duy nhất thao tác trực tiếp với ngoại vi STM32F103RB
+        };
+        \draw[arr] (fsm) -- (mod);
+        \draw[arr] (mod) -- (sch);
+        \draw[arr] (sch) -- (hal);
+    \end{tikzpicture}
+    \caption{Kiến trúc phần mềm bốn tầng và ranh giới cô lập \texttt{HAL\_*} của hệ thống.}
+    \label{fig:sw-architecture}
+\end{figure}
+
+\subsection{Bộ lập lịch hợp tác O(1)}
+\label{subsec:o1-scheduler}
+
+Bộ lập lịch tuyến tính quen thuộc phải quét hết danh sách tác vụ trong từng ngắt timer. Trên nhân Cortex-M3 chạy 8 MHz, vòng lặp đó kéo dài thời gian xử lý ISR và làm trễ các ngắt khác khi số lượng tác vụ tăng. Chương trình này giải bài toán bằng hàng đợi trễ (delta-queue) cài đặt trên mảng tĩnh \texttt{SCH\_tasks\_G[SCH\_MAX\_TASKS]} với \texttt{SCH\_MAX\_TASKS = 20}.
+
+Sao không dùng danh sách liên kết? Danh sách liên kết thường kéo theo \texttt{malloc()} và \texttt{free()}. Cấp phát động trên SRAM nhỏ của STM32F103RB dễ gây phân mảnh Heap và khó kiểm soát thời điểm lỗi. Mảng tĩnh luôn tốn đúng một lượng RAM cố định, truy cập tuần tự thân thiện bộ nhớ đệm và không bao giờ rò rỉ bộ nhớ. Mỗi phần tử \texttt{sTask} trong mảng không lưu tổng thời gian chờ từ hiện tại mà chỉ lưu số tick phải chờ \emph{sau} phần tử đứng liền trước.
+
+\begin{table}[H]
+    \centering
+    \caption{So sánh độ phức tạp giữa bộ lập lịch quét tuyến tính và hàng đợi trễ mảng tĩnh.}
+    \label{tab:sch-complexity}
+    \begin{tabular}{@{}lll@{}}
+        \toprule
+        Tiêu chí & Quét tuyến tính cũ & Hàng đợi trễ (\texttt{scheduler.c}) \\
+        \midrule
+        \texttt{SCH\_Update()} (trong ISR) & $O(N)$ & $O(1)$ \\
+        \texttt{SCH\_Add\_Task()} & $O(N)$ tìm chỗ trống & $O(N)$ chèn có thứ tự \\
+        \texttt{SCH\_Delete\_Task()} & $O(1)$ hoặc $O(N)$ & $O(N)$ dồn mảng, bù trễ \\
+        \texttt{SCH\_Dispatch\_Tasks()} & $O(N)$ quét cờ & $O(K)$ ($K$ là số tác vụ đến hạn) \\
+        Cấp phát bộ nhớ & Mảng tĩnh & Mảng tĩnh, không dùng \texttt{malloc()} \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+Toàn bộ phần việc trong ngắt được ép xuống đúng một phép kiểm tra. Hàm \texttt{SCH\_Update()} chỉ nhìn vào phần tử đầu mảng \texttt{SCH\_tasks\_G[0]}. Nếu \texttt{Delay > 0}, nó trừ đi một. Khi \texttt{Delay} chạm không, biến \texttt{RunMe} tăng lên để báo cho vòng lặp chính biết đã tới hạn chạy. Thời gian thực thi của hàm này giữ nguyên dù mảng có một hay hai mươi tác vụ.
+
+\begin{lstlisting}[language=C, caption={Hàm \texttt{SCH\_Update()} độ phức tạp O(1) chạy trong ngắt TIM2.}, label={lst:sch-update}]
+void SCH_Update(void)
+{
+    if (g_task_count > 0U && SCH_tasks_G[0].pTask != NULL)
+    {
+        if (SCH_tasks_G[0].Delay > 0U)
+        {
+            SCH_tasks_G[0].Delay--;
+        }
+        if (SCH_tasks_G[0].Delay == 0U)
+        {
+            SCH_tasks_G[0].RunMe++;
+        }
+    }
+}
+\end{lstlisting}
+
+Đổi lại, phần sắp xếp được đẩy ra khỏi ISR sang ngữ cảnh vòng lặp nền. Hàm \texttt{SCH\_Add\_Task()} gọi \texttt{sch\_insert\_sorted()} để trừ dần độ trễ của các phần tử đi trước, chèn tác vụ mới vào đúng vị trí rồi trừ phần trễ đó khỏi nút đứng ngay sau. Khi xóa bằng \texttt{SCH\_Delete\_Task()}, mã nguồn dồn mảng sang trái và cộng \texttt{removed\_delay} vào phần tử kế tiếp. Phép bù này giữ nguyên mốc thời gian của mọi tác vụ còn lại.
+
+Ở vòng lặp chính, \texttt{SCH\_Dispatch\_Tasks()} dùng vòng lặp \texttt{while (1)} thay vì một nhánh \texttt{if}. Thiết kế đó xử lý trọn vẹn những tác vụ cùng đến hạn trong một tick, ví dụ \texttt{timerRun} và \texttt{button\_reading} đều khởi chạy tại tick 0. Nếu tác vụ là loại định kỳ (\texttt{Period > 0}), bộ điều phối chèn nó lại vào hàng đợi trước khi gọi hàm thực thi.
+
+Vùng găng được bảo vệ qua thanh ghi \texttt{PRIMASK} bằng bộ hàm nội tuyến CMSIS gồm \texttt{\_\_get\_PRIMASK()}, \texttt{\_\_disable\_irq()} và \texttt{\_\_set\_PRIMASK(primask)}. Cách lưu và khôi phục nguyên trạng thái cờ ngắt an toàn hơn gọi \texttt{\_\_enable\_irq()} mù quáng, vì nó không vô tình mở lại ngắt khi hàm đang được gọi từ một vùng đã khóa trước đó. Một nguyên tắc bắt buộc nằm ở cuối vòng lặp điều phối: khóa \texttt{PRIMASK} luôn được nhả \emph{trước} khi chạy \texttt{current.pTask()}. Giữ khóa trong lúc gọi tác vụ sẽ làm treo ngắt \texttt{TIM2} nếu có tác vụ I2C tốn nhiều mili-giây.
+
+\begin{lstlisting}[language=C, caption={Vòng lặp điều phối và nhả khóa \texttt{PRIMASK} trước khi gọi tác vụ.}, label={lst:sch-dispatch}]
+void SCH_Dispatch_Tasks(void)
+{
+    while (1)
+    {
+        uint32_t primask = sch_enter_critical();
+        if (g_task_count == 0U ||
+            (SCH_tasks_G[0].Delay > 0U && SCH_tasks_G[0].RunMe == 0U))
+        {
+            sch_exit_critical(primask);
+            break;
+        }
+        sTask current = SCH_tasks_G[0];
+        for (uint32_t i = 0U; i + 1U < g_task_count; i++)
+            SCH_tasks_G[i] = SCH_tasks_G[i + 1U];
+        g_task_count--;
+        sch_clear_slot(g_task_count);
+
+        if (current.Period > 0U && current.pTask != NULL)
+        {
+            if (sch_insert_sorted(current.pTask, current.Period,
+                                  current.Period, current.TaskID) == 0U)
+                Error_code_G = ERROR_SCH_TOO_MANY_TASKS;
+        }
+        sch_exit_critical(primask);
+
+        if (current.pTask != NULL)
+            current.pTask();
+    }
+}
+\end{lstlisting}
+
+\subsection{Phân bổ tác vụ và khởi động an toàn}
+\label{subsec:task-allocation}
+
+Thứ tự khởi tạo trong \texttt{main.c} ảnh hưởng trực tiếp tới độ ổn định lúc cấp nguồn. Chương trình luôn gọi \texttt{SCH\_Init()} và đăng ký đủ bảy tác vụ \emph{trước} khi bật ngắt bằng \texttt{HAL\_TIM\_Base\_Start\_IT(\&htim2)}. Khởi động \texttt{TIM2} sớm hơn có thể khiến ngắt đầu tiên chen vào lúc mảng tác vụ chưa xóa sạch. Trong hàm callback \texttt{HAL\_TIM\_PeriodElapsedCallback()}, hệ thống kiểm tra rõ \texttt{htim->Instance == TIM2} rồi mới gọi \texttt{SCH\_Update()} để không bị nhiễu nếu sau này bật thêm timer khác.
+
+Mỗi tick của bộ lập lịch bằng \texttt{SCH\_TICK\_MS = 10} ms. Thay vì đặt mọi độ trễ ban đầu về 0 và ép CPU dồn cục tải, \texttt{main.c} lệch pha các tác vụ nặng như \texttt{dht20\_task}, \texttt{lcd\_task} và \texttt{heartbeat\_led\_task} sang các tick khác nhau. Bảy tác vụ được liệt kê tại \Cref{tab:task-allocation}.
+
+\begin{table}[H]
+    \centering
+    \caption{Phân bổ và dàn tải bảy tác vụ trong \texttt{main.c} (độ phân giải 1 tick = 10 ms).}
+    \label{tab:task-allocation}
+    \begin{tabular}{@{}lccl@{}}
+        \toprule
+        Tác vụ & Delay đầu & Chu kỳ & Nhiệm vụ \\
+        \midrule
+        \texttt{timerRun} & 0 tick & 10 ms & Cập nhật các bộ định thời mềm \\
+        \texttt{button\_reading} & 0 tick & 10 ms & Quét, chống dội 4 nút và nhấn giữ \\
+        \texttt{fsm\_run\_all} & 1 tick & 10 ms & Điều phối Auto, Manual hoặc Tuning \\
+        \texttt{dht20\_task} & 2 tick & 100 ms & Đọc cảm biến nhiệt ẩm không chặn \\
+        \texttt{lcd\_task} & 3 tick & 250 ms & Cập nhật LCD1602 theo từng dòng \\
+        \texttt{heartbeat\_led\_task} & 5 tick & 500 ms & Đảo LED \texttt{LD2} báo hệ thống sống \\
+        \texttt{startup\_oneshot\_task} & 200 tick & 0 (một lần) & Đảo \texttt{PC9} sau 2 s kiểm chứng one-shot \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\subsection{Module định thời mềm}
+\label{subsec:software-timer}
+
+Thay vì đếm tay số lần gọi trong từng tệp FSM, hệ thống gói toàn bộ logic trễ pha vào \texttt{software\_timer.c}. Module cấp phát sẵn \texttt{MAX\_TIMERS = 10} kênh độc lập với nhịp \texttt{TIMER\_TICK\_MS = 10} ms. Tầng ứng dụng sử dụng các định danh gồm \texttt{TIMER\_TRAFFIC} (thời lượng pha đèn), \texttt{TIMER\_BLINK} (nhịp nháy khi chỉnh thời gian), \texttt{TIMER\_SENSOR}, \texttt{TIMER\_LCD} và \texttt{TIMER\_BUTTON}.
+
+Hai mảng nội bộ \texttt{timer\_counter} và \texttt{timer\_flag} đều khai báo từ khóa \texttt{volatile}. Khai báo này ép trình biên dịch đọc trực tiếp từ SRAM mỗi lần kiểm tra, ngăn lỗi giữ bản sao cũ trong thanh ghi CPU. Hàm \texttt{setTimer(index, duration\_ms)} quy đổi mili-giây sang số tick, tự ép tối thiểu 1 tick nếu thời lượng dương nhưng nhỏ hơn 10 ms, đồng thời xóa cờ hết hạn cũ. Hàm \texttt{isTimerExpired()} tự động xóa cờ về 0 ngay khi phát hiện cờ bằng 1, tránh kích hoạt lặp hai lần cho cùng một sự kiện. Các tình huống hủy hẹn giờ hoặc đọc thời gian đếm ngược lên LCD được phục vụ lần lượt bởi \texttt{clearTimer()} và \texttt{getTimerRemainingMs()}, còn \texttt{timerRun()} đảm nhận giảm bộ đếm mỗi 10 ms.

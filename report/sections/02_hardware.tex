@@ -1,0 +1,83 @@
+\section{Thiết kế phần cứng và cấu hình vi điều khiển}
+\label{sec:hardware}
+
+Phân hệ phần cứng dựa trên board \textbf{XNUCLEO-F103RB (LOTUS VN)} gắn kèm Grove Base Shield màu đen theo chuẩn chân Arduino Uno. Mọi kết nối dây được đối chiếu trực tiếp với sơ đồ nguyên lý và tệp cấu hình \texttt{traffic\_light/traffic\_light.ioc}.
+
+\subsection{Ánh xạ chân Arduino và STM32F103RB}
+
+Bảng~\ref{tab:pin-mapping} liệt kê đầy đủ các chân tín hiệu dùng cho đèn, nút nhấn, bus I2C và đèn báo trên board. Hai đèn giao thông chiếm hai khe Digital liên tiếp (\texttt{D3--D4} và \texttt{D5--D6}), mỗi tuyến dùng hai bit để mã hóa bốn trạng thái sáng. Bốn nút nhấn đi vào \texttt{D7--D10} với điện trở kéo lên nội (\texttt{GPIO\_PULLUP}) bật sẵn trong vi điều khiển.
+
+\begin{table}[htbp]
+\centering
+\caption{Bảng ánh xạ chân giữa Grove Shield (Arduino) và STM32F103RB}
+\label{tab:pin-mapping}
+\small
+\begin{tabular}{@{}lllll@{}}
+\toprule
+\textbf{Khe / Chân} & \textbf{STM32} & \textbf{Chế độ cấu hình} & \textbf{Nhãn} & \textbf{Chức năng} \\
+\midrule
+D3 & PB3 & Output Push-Pull & \texttt{TL1\_A} & Bit A điều khiển đèn tuyến 1 \\
+D4 & PB5 & Output Push-Pull & \texttt{TL1\_B} & Bit B điều khiển đèn tuyến 1 \\
+D5 & PB4 & Output Push-Pull & \texttt{TL2\_A} & Bit A điều khiển đèn tuyến 2 \\
+D6 & PB10 & Output Push-Pull & \texttt{TL2\_B} & Bit B điều khiển đèn tuyến 2 \\
+D7 & PA8 & Input (Pull-Up) & \texttt{BTN\_0} & Chuyển chế độ (Mode) \\
+D8 & PA9 & Input (Pull-Up) & \texttt{BTN\_1} & Auto$\leftrightarrow$Manual hoặc $-1\,$s \\
+D9 & PC7 & Input (Pull-Up) & \texttt{BTN\_2} & Đổi pha thủ công hoặc $+1\,$s \\
+D10 & PB6 & Input (Pull-Up) & \texttt{BTN\_3} & Lưu giá trị trong Tuning (Save) \\
+D15 (I2C) & PB8 & \texttt{I2C1\_SCL} (remap) & \texttt{SCL} & Xung clock I2C (100\,kHz) \\
+D14 (I2C) & PB9 & \texttt{I2C1\_SDA} (remap) & \texttt{SDA} & Dữ liệu I2C (DHT20, LCD) \\
+On-board & PA5 & Output Push-Pull & \texttt{LD2} & LED heartbeat nháy mỗi 500\,ms \\
+On-board & PC9 & Output Push-Pull & \texttt{PC9} & LED demo tác vụ one-shot (2\,s) \\
+On-board & PC13 & \texttt{GPIO\_EXTI13} (Pull-Up) & \texttt{B1} & Nút USER trên board (chưa dùng) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Cần chú ý hai chân \texttt{PA13} (\texttt{SWDIO}) và \texttt{PA14} (\texttt{SWCLK}) dành riêng cho nạp và gỡ lỗi. Tương tự, \texttt{PA2} và \texttt{PA3} vẫn giữ sẵn cấu hình \texttt{USART2} ở tốc độ 115200\,baud để phục vụ mở rộng log dữ liệu sau này.
+
+\subsection{Đặc điểm phần cứng thực tế}
+
+Board XNUCLEO-F103RB bản LOTUS VN có hai cổng Micro-USB nằm ở cạnh trên. Cổng \textbf{\texttt{STLink}} ở bên phải (gần chữ \texttt{LOTUS VN} và nút \texttt{RST}) vừa cấp nguồn vừa nạp firmware. Cổng \texttt{USB} ở giữa không dùng trong quá trình nạp code.
+
+Trên cạnh trái Grove Base Shield có công tắc gạt chọn mức nguồn \texttt{3.3V/5V}. Vi điều khiển STM32F103RB hoạt động ở mức logic 3.3\,V, nhưng màn hình OhStem I2C LCD cần nguồn 5\,V thì chữ mới hiện rõ độ tương phản và đèn nền đủ sáng. Cảm biến DHT20 cũng hỗ trợ dải nguồn rộng từ 2.2\,V đến 5.5\,V, tuy vậy khi gạt shield sang 5\,V vẫn nên kiểm tra kỹ module thực tế và các trở kéo lên trên bus I2C để tránh ép áp ngược lên chân không chịu 5\,V.
+
+Ba nhóm ngoại vi cắm rời có thứ tự chân trên mặt PCB không hoàn toàn đồng nhất. Bảng~\ref{tab:modules-hw} ghi lại chính xác thứ tự giắc cắm cùng các thông số nhận diện thực tế.
+
+\begin{table}[htbp]
+\centering
+\caption{Thông số và thứ tự chân trên các module thực tế}
+\label{tab:modules-hw}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Module} & \textbf{Thứ tự chân (trái $\rightarrow$ phải)} & \textbf{Ghi chú thực tế} \\
+\midrule
+Đèn \texttt{ACLAB\_HCMUT} & \texttt{- (GND) \textbar{} + (VCC) \textbar{} A \textbar{} B} & Mã in sẵn: \texttt{00-OFF}, \texttt{01-YEL}, \texttt{10-GRE}, \texttt{11-RED} \\
+OhStem I2C LCD & \texttt{GND \textbar{} VCC \textbar{} SDA \textbar{} SCL} & Địa chỉ 7-bit \texttt{0x21} (HAL \texttt{0x42}); biến trở \texttt{CONTRAST} \\
+Cảm biến DHT20 & \texttt{GND \textbar{} VCC \textbar{} SDA \textbar{} SCL} & Địa chỉ 7-bit cố định \texttt{0x38} (HAL \texttt{0x70}) \\
+Module 2 nút (\texttt{Fn}/\texttt{Ctrl}) & \texttt{SW1 \textbar{} SW2 \textbar{} Vcc \textbar{} GND} & Thứ tự ngược chiều với đèn và LCD \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Cần đặc biệt cẩn trọng nếu nối dây rời bằng breadboard. Thứ tự \texttt{SW1 \textbar{} SW2 \textbar{} Vcc \textbar{} GND} của module nút nhấn đi ngược hẳn với cụm đèn và LCD; cắm nhầm chiều dây nguồn sẽ làm sụt áp hoặc hỏng mạch. Với màn hình OhStem, mặt sau mạch tích hợp sẵn biến trở xanh \texttt{CONTRAST} để chỉnh độ đậm chữ khi LCD bật đèn nền nhưng chỉ thấy ô vuông mờ.
+
+Hai khe đỏ trên shield thực chất được nối song song chung bus \texttt{I2C1}. Cả DHT20 (\texttt{0x38}) lẫn LCD (\texttt{0x21}) đều cắm vào khe đỏ nào cũng hoạt động như nhau.
+
+\subsection{Cấu hình STM32CubeMX và nguồn xung clock}
+
+Khi tạo dự án trong STM32CubeIDE, bước đầu tiên là chọn đúng board \texttt{NUCLEO-F103RB} thay vì chỉ chọn dòng chip trần \texttt{STM32F103C6} hay \texttt{C8}. Ngay sau đó, mục \texttt{SYS $\rightarrow$ Debug} bắt buộc phải đặt thành \textbf{\texttt{Serial Wire}}. Nếu lỡ để \texttt{No Debug}, chip sẽ khóa giao tiếp SWD ngay sau lần nạp đầu tiên và không thể nạp lại bình thường.
+
+Thiết lập \texttt{Serial Wire} sinh ra lệnh \texttt{\_\_HAL\_AFIO\_REMAP\_SWJ\_NOJTAG()} trong hàm \texttt{HAL\_MspInit()}. Lệnh này tắt khối JTAG-DP cũ nhưng giữ nguyên SW-DP trên \texttt{PA13}/\texttt{PA14}. Nhờ vậy hai chân \texttt{PB3} và \texttt{PB4} được giải phóng khỏi chức năng JTAG để dùng làm ngõ ra điều khiển \texttt{TL1\_A} và \texttt{TL2\_A}.
+
+Với ngoại vi giao tiếp, \texttt{I2C1} chạy ở chế độ chuẩn 100\,kHz, định địa chỉ 7-bit và được remap sang cặp \texttt{PB8}/\texttt{PB9} bằng \texttt{\_\_HAL\_AFIO\_REMAP\_I2C1\_ENABLE()} với cấu hình chân \texttt{GPIO\_MODE\_AF\_OD}. Cặp chân này nối thẳng vào hàng khe đỏ trên Grove Shield.
+
+Bộ đếm \texttt{TIM2} đảm nhận vai trò tạo nhịp ngắt (heartbeat tick) cho bộ lập lịch. Trên tệp cấu hình, \texttt{Prescaler} được đặt bằng $7999$ và \texttt{Period (ARR)} bằng $9$, với tần số clock cấp cho timer là $f_{\text{TIM}} = 8\,\text{MHz}$. Chu kỳ ngắt tính được đúng $10\,\text{ms}$:
+
+\begin{equation}
+T_{\text{tick}} = \frac{(\text{PSC} + 1) \times (\text{ARR} + 1)}{f_{\text{TIM}}} = \frac{(7999 + 1) \times (9 + 1)}{8\,000\,000} = 0{,}01\,\text{s} = 10\,\text{ms}.
+\end{equation}
+
+Một điểm khác biệt quan trọng nằm ở hàm \texttt{SystemClock\_Config()} so với tệp \texttt{traffic\_light.ioc} mặc định của CubeMX. Bản sinh tự động trên kit Nucleo chính hãng cấu hình \texttt{RCC\_HSE\_BYPASS} để lấy xung ngoài từ mạch ST-Link tích hợp. Thử nghiệm thực tế trên board XNUCLEO-F103RB (LOTUS VN) cho thấy nguồn xung này không tồn tại, khiến firmware treo ngay lúc khởi động.
+
+Giải pháp dứt điểm là chuyển nguồn clock hệ thống sang bộ dao động nội \textbf{\texttt{HSI 8\,MHz}} (tắt PLL, \texttt{FLASH\_LATENCY\_0}). Các hệ số chia \texttt{AHB = /1}, \texttt{APB1 = /2} và \texttt{APB2 = /1} giữ cho $\text{SYSCLK} = \text{HCLK} = \text{APB2} = 8\,\text{MHz}$ và $\text{APB1} = 4\,\text{MHz}$. Riêng clock của \texttt{TIM2} trên bus APB1 vẫn tự nhân đôi về đúng $8\,\text{MHz}$, bảo toàn tuyệt đối chu kỳ ngắt $10\,\text{ms}$ mà không phụ thuộc linh kiện thạch anh ngoài.

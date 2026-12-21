@@ -1,0 +1,10 @@
+\section{Kết luận và hướng phát triển}
+\label{sec:conclusion}
+
+Hệ thống đèn giao thông đã chạy ổn định trên phần cứng thật XNUCLEO-F103RB, đáp ứng đầy đủ các yêu cầu kiến trúc của bài tập lớn CO3009. Bộ lập lịch hợp tác đạt độ phức tạp $O(1)$ với tick \SI{10}{\milli\second}, hỗ trợ tác vụ one-shot (\texttt{PC9} bật đúng sau \SI{2}{\second}) và không gọi \texttt{HAL\_Delay()} bên trong bất kỳ tác vụ chu kỳ nào. Tầng ứng dụng được tách sạch khỏi HAL: chỉ các driver ngoại vi mới chạm vào hàm đọc ghi GPIO và I2C, nên việc sửa bảng mã đèn hay địa chỉ LCD diễn ra gọn trong một tệp duy nhất.
+
+Ba máy trạng thái \texttt{Auto}, \texttt{Manual} và \texttt{Tuning} phối hợp mượt trên cùng bộ dữ liệu dùng chung. Ràng buộc an toàn không cho hai tuyến cùng xanh được giữ cứng ở lớp \texttt{traffic\_light.c}, còn công thức \texttt{Red == Green + Amber} được tự động áp đặt ngay lúc người dùng bấm lưu. Cảm biến DHT20 đọc nhiệt độ và độ ẩm theo chu kỳ \SI{2}{\second} theo kiểu không chặn, giữ cho đèn giao thông và nút nhấn luôn nhạy ngay cả khi mất kết nối cảm biến.
+
+Dẫu vậy, phiên bản hiện tại vẫn còn vài khoảng trống rõ ràng. Hệ thống chưa có cảm biến đếm lưu lượng xe nên chu kỳ đèn chỉ thay đổi được bằng tay trong chế độ Tuning, chưa tích hợp đèn lẫn nút bấm riêng cho người đi bộ tại vạch sang đường. Nhóm cũng chưa đo dòng tiêu thụ thực tế trên cả kit lẫn các module ngoại vi, đồng thời còn giữ lại bốn cảnh báo \texttt{-Wformat-truncation} nhỏ trong \texttt{lcd.c} do bộ đệm dòng đặt sát 16 ký tự.
+
+Hướng nâng cấp thiết thực nhất là bổ sung \textbf{đèn và nút ưu tiên cho người đi bộ} dùng ngay chân nút dự phòng \texttt{BTN\_3} (\texttt{PB6}), kết hợp cảm biến hồng ngoại hoặc siêu âm để điều chỉnh động thời lượng đèn xanh theo lưu lượng thực tế. Kênh \texttt{USART2} (\texttt{PA2}/\texttt{PA3}) đã cấu hình sẵn trong project hoàn toàn có thể tận dụng để ghi nhật ký nhiệt độ, độ ẩm và lịch sử chuyển pha về máy tính. Ở tầng năng lượng, gọi lệnh ngủ \texttt{\_\_WFI()} trong vòng lặp chính khi không có tác vụ sẵn sàng sẽ giúp CPU nghỉ giữa các tick \SI{10}{\milli\second} mà không làm thay đổi hành vi điều khiển.

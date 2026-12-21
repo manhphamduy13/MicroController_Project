@@ -1,0 +1,30 @@
+% ===================================================
+% CHƯƠNG 5: PHÂN TÍCH VÀ ĐÁNH GIÁ
+% ===================================================
+\section{Phân tích và đánh giá}
+\label{sec:discussion}
+
+\subsection{Phân tích độ bền trước domain shift qua 3 loại máy (RQ1)}
+Số liệu ở Bảng~\ref{tab:multi-eval} và Bảng~\ref{tab:multi-shift-summary} cho thấy hành vi của từng họ mô hình phụ thuộc mạnh vào đặc tính âm học của từng loại máy:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Máy quạt (\texttt{fan}) -- âm thanh nền ổn định:} CAE dẫn đầu cả \texttt{hmean\_auc} ($0{,}6094$) lẫn \texttt{hmean\_pauc} ($0{,}5384$), giữ $\Delta\text{AUC} = -0{,}0059$. EfficientAT bám sát ($0{,}6031$) và giữ ngưỡng ổn định nhất ($\text{FPR drift} = -0{,}01$). Isolation Forest yếu nhất ($0{,}5675$, $\Delta\text{AUC} = -0{,}0784$) do nén cả đoạn âm thanh $10\text{ giây}$ thành thống kê \texttt{mean/std} làm mất cấu trúc thời gian--tần số cục bộ.
+    \item \textbf{Máy bơm (\texttt{pump}) -- phân tách tốt ở \texttt{source}, sụt mạnh khi domain shift:} Ở miền nguồn, CAE ($0{,}6579$ AUC, $0{,}6205$ pAUC) và EfficientAT ($0{,}6527$ AUC, $0{,}6126$ pAUC) đều tách bất thường rõ rệt. Khi chuyển sang miền đích, EfficientAT sụt nặng ($\Delta\text{AUC} = +0{,}1746$, xuống $0{,}4781$); CAE giữ \texttt{hmean\_auc} ($0{,}6108$) và \texttt{hmean\_pauc} ($0{,}5608$) cao nhất, đổi lại FPR vọt từ $0{,}04$ lên $0{,}17$ ($\text{FPR drift} = +0{,}13$).
+    \item \textbf{Van công nghiệp (\texttt{valve}) -- âm thanh xung ngắn, thưa:} Hai mô hình tự học từ đầu đều rơi xuống dưới mức ngẫu nhiên trên miền đích (CAE: $0{,}4583$, \texttt{hmean\_auc = 0{,}4817}; Isolation Forest: $0{,}4465$, \texttt{hmean\_auc = 0{,}4880}). Ngược lại, EfficientAT (\texttt{mn10\_as}) + Cosine kNN vượt trội rõ rệt ($0{,}6072$ / $0{,}5562$, \texttt{hmean\_auc = 0{,}5806}, $\text{FPR drift} = +0{,}01$).
+    \item \textbf{Tổng hợp trung bình 3 loại máy (macro / h-mean):} \textbf{EfficientAT} đứng đầu về \texttt{hmean\_auc} (macro $0{,}5785$, harmonic $0{,}5778$) và giữ ngưỡng ổn định nhất ($\text{FPR drift}$ trung bình $+0{,}0100$). \textbf{CAE} dẫn đầu về \texttt{hmean\_pauc} ở vùng FPR thấp (macro $0{,}5311$, harmonic $0{,}5297$) nhưng lệch ngưỡng mạnh hơn ($\text{FPR drift} = +0{,}0600$). \textbf{Isolation Forest} xếp cuối trên cả AUC (macro $0{,}5423$) lẫn pAUC (macro $0{,}5116$).
+\end{itemize}
+
+\subsection{Đánh đổi giữa chất lượng và hiệu năng triển khai CPU-only (RQ2)}
+Kết quả ở Bảng~\ref{tab:cpu-benchmark} xác nhận \textbf{mọi cấu hình trên cả 3 loại máy đều đáp ứng thời gian thực} (\texttt{RTF} xấp xỉ $0{,}00092$--$0{,}00410$):
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{CAE -- điểm cân bằng tối ưu cho CPU biên:} ONNX Static INT8 nén backbone $3{,}24\times$ ($0{,}721 \to 0{,}223\text{ MB}$) và tổng dung lượng $3{,}22\times$ ($0{,}723 \to 0{,}224\text{ MB}$). Sau khi đo với waveform nạp sẵn, inference FP32 ở $1{,}57$--$2{,}17\text{ ms}$ và INT8 ở $2{,}08$--$2{,}83\text{ ms}$; hmean AUC gần như không đổi trên các máy. Trên \texttt{fan} và \texttt{valve}, CAE INT8 chậm hơn nhẹ so với FP32 ($1{,}57 \to 2{,}50\text{ ms}$ và $1{,}90 \to 2{,}83\text{ ms}$) vì mạng quá nhỏ ($187\,553$ \textit{params}), khiến chi phí chèn các nút \texttt{QDQ} (\texttt{QuantizeLinear/DequantizeLinear}) và chuyển đổi kiểu dữ liệu trên CPU x86 lớn hơn phần thời gian tiết kiệm từ phép tính INT8.
+    \item \textbf{EfficientAT (\texttt{mn10\_as}) + Cosine kNN -- tái hiệu chỉnh khắc phục lệch embedding:} ONNX INT8 nén backbone $3{,}44\times$ ($11{,}326 \to 3{,}291\text{ MB}$) và giảm tổng dung lượng còn $6{,}230\text{ MB}$. Nếu ghép trực tiếp với scaler, memory bank và ngưỡng FP32, \textbf{naïve drop-in} làm FPR tăng lên $1{,}00$ và hmean AUC trung bình xuống $0{,}5118$. Tái trích xuất $800$ embedding \texttt{train\_normal} và $200$ embedding \texttt{val\_normal} bằng chính mô hình INT8, sau đó xây lại memory bank và ngưỡng \texttt{p95}, đưa hmean AUC trung bình lên khoảng $0{,}5771$, gần mức FP32 $0{,}5785$. Pipeline cần lấy mẫu lại âm thanh từ $16$ lên $32\text{ kHz}$, nhưng phép đo DSP trong Bảng~\ref{tab:cpu-benchmark} không tính bước này vì waveform đã được nạp và lấy mẫu lại trước khi bấm giờ.
+    \item \textbf{Isolation Forest:} Với \texttt{n\_jobs = 1} ở chế độ \texttt{batch\_size = 1}, duyệt $200$ cây mất $17{,}03$--$28{,}58\text{ ms}$ (trung bình khoảng $24{,}60\text{ ms}$), chậm hơn CAE và EfficientAT INT8.
+\end{itemize}
+
+\subsection{Hạn chế}
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Phạm vi dữ liệu:} Thực nghiệm mới bao quát \texttt{section\_00} của 3 loại máy (\texttt{fan}, \texttt{pump}, \texttt{valve}) trong MIMII DUE. Chưa đánh giá thêm \texttt{section\_01}, \texttt{section\_02} hay các máy dạng trượt/bánh răng (\texttt{slider}, \texttt{gearbox}).
+    \item \textbf{Phần cứng đánh giá:} Phép đo chạy trên CPU laptop phổ thông (mô hình \textit{Edge-proxy}), không thay thế hoàn toàn benchmark trực tiếp trên vi điều khiển (MCU) hay thiết bị nhúng kiến trúc ARM.
+    \item \textbf{Chi phí tiền xử lý:} Đo DSP nạp waveform vào RAM trước vòng lặp, nên không tính I/O đọc WAV hoặc bước resampling 16 lên 32 kHz của EfficientAT. Cần đo trực tiếp trên phần cứng ARM/MCU thực tế để xác định độ trễ của toàn pipeline.
+    \item \textbf{Giới hạn của phương pháp reconstruction và \textit{frozen} embedding:} Năng lượng nhiễu nền dễ chi phối MSE trên toàn phổ của Autoencoder, làm giảm hiệu năng trên \texttt{valve}. Khi lượng tử hóa EfficientAT sang INT8, cần tái hiệu chuẩn scaler, xây lại memory bank và tính lại ngưỡng $\tau$; không thể thay trực tiếp backbone FP32 bằng INT8 rồi giữ nguyên các thành phần này.
+\end{itemize}

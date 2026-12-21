@@ -1,0 +1,89 @@
+% ===================================================
+% CHƯƠNG 3: MÔ HÌNH VÀ PHƯƠNG PHÁP
+% ===================================================
+\section{Mô hình và phương pháp}
+\label{sec:models}
+
+\subsection{Tổng quan ba hướng tiếp cận}
+Cả ba mô hình dùng chung phân chia trong \texttt{manifest.csv} và chỉ huấn luyện trên dữ liệu \texttt{normal} của miền \texttt{source}. Bảng~\ref{tab:models-overview} tóm tắt đầu vào, cách tính điểm bất thường cho từng file và vai trò của từng phương pháp. Hình~\ref{fig:arch-overall-pipeline} minh họa toàn bộ quy trình, từ kiểm tra dữ liệu đến benchmark CPU ONNX.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{graphics/results/07_arch_overall_pipeline.png}
+\caption{Kiến trúc tổng thể pipeline phát hiện bất thường âm thanh trên ba loại máy (\texttt{fan}, \texttt{pump}, \texttt{valve}). Pipeline gồm cơ chế chia tập chống rò rỉ dữ liệu, hiệu chỉnh ngưỡng \texttt{p95} trên \texttt{val\_normal} và benchmark CPU với 6 biến thể mô hình.}
+\label{fig:arch-overall-pipeline}
+\end{figure}
+
+Hình~\ref{fig:arch-overall-pipeline} cho thấy dữ liệu từ ba loại máy đi qua bước chia tập \textit{file-level} kèm kiểm tra mã băm MD5 để loại trừ trùng lặp. Ba nhánh mô hình chỉ dùng \texttt{train\_normal} khi khớp bộ chuẩn hóa, huấn luyện và hiệu chuẩn Static INT8. Ngưỡng $\tau = \text{p95}$ tính độc lập trên \texttt{val\_normal}, rồi giữ cố định cho cả bước đánh giá domain shift lẫn benchmark CPU.
+
+\begin{table}[H]
+\centering\small
+\caption{Tổng quan ba phương pháp phát hiện bất thường}
+\label{tab:models-overview}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}p{4.0cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Phương pháp} & \textbf{Đầu vào} & \textbf{Tính điểm bất thường cho từng file} & \textbf{Vai trò} \\
+\midrule
+\textbf{Isolation Forest} & Vector thống kê MFCC (\texttt{mean}, \texttt{std}) & Trực tiếp từ hàm \texttt{-score\_samples} & Baseline ML truyền thống, nhẹ \\
+\addlinespace[3pt]
+\textbf{Convolutional Autoencoder (CAE)} & Chuỗi patch Log-Mel $64 \times 64$ & Trung bình sai số tái tạo (MSE) trên các patch & Học sâu dựa trên tái tạo (\textit{reconstruction}) \\
+\addlinespace[3pt]
+\textbf{EfficientAT (\texttt{mn10\_as}) + Cosine kNN} & Phổ Log-Mel $32\text{ kHz}$ ($128$ bins, $\text{preemphasis}=0.97$) qua backbone đã đóng băng & Khoảng cách cosine trung bình đến $k=5$ neighbors gần nhất trong \texttt{train} & Embedding tiền huấn luyện gọn nhẹ ($2{,}97\text{M}$ tham số hoạt động) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Bảng~\ref{tab:models-overview} phân tách hai nhóm xuất phát điểm dữ liệu. Isolation Forest và CAE thuộc nhóm tự học từ đầu trên âm thanh nhà máy. Ngược lại, EfficientAT kế thừa trọng số \textit{frozen} từ AudioSet, giúp đối chiếu trực tiếp đánh đổi giữa độ chính xác, độ bền domain shift và chi phí Edge.
+
+\subsection{Isolation Forest trên đặc trưng MFCC}
+Thực nghiệm triển khai thuật toán Isolation Forest trong thư viện scikit-learn~\cite{sklearn} để phát hiện bất thường bằng cách chia ngẫu nhiên không gian đặc trưng. Thuật toán tạo một tập cây cô lập (\textit{isolation trees}). Điểm bất thường nằm ở vùng thưa, vì vậy đường đi từ gốc đến lá thường ngắn hơn.
+
+Thực nghiệm dùng $n_{\text{estimators}} = 200$ cây và \texttt{contamination = "auto"}. Điểm bất thường bằng giá trị âm của \texttt{score\_samples(X)}; điểm càng lớn thì mẫu càng bất thường. Hình~\ref{fig:arch-iforest} trình bày luồng xử lý từ âm thanh thô đến điểm bất thường của nhánh ML truyền thống này.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{graphics/results/08_arch_iforest.png}
+\caption{Kiến trúc nhánh \texttt{MFCC + IsolationForest}: trích xuất đặc trưng MFCC (\texttt{n\_mfcc=20}), tổng hợp \texttt{mean+std} ($40$ chiều), chuẩn hóa và chấm điểm bất thường với $200$ cây cô lập.}
+\label{fig:arch-iforest}
+\end{figure}
+
+Theo Hình~\ref{fig:arch-iforest}, đoạn âm thanh $10\text{ giây}$ ($160\,000$ mẫu) đi qua phép biến đổi MFCC $20$ hệ số, tạo ma trận $(20, 313)$. Phép gộp \texttt{mean} và \texttt{std} dọc trục thời gian nén toàn bộ đặc trưng thành vector $40$ chiều, bỏ qua thứ tự thời gian của các xung ngắn. Sau bước chuẩn hóa trên \texttt{train\_normal}, $200$ cây cô lập chấm điểm bất thường dạng vô hướng trước khi so với ngưỡng $\tau$.
+
+\subsection{Convolutional Autoencoder (CAE) trên các patch Log-Mel}
+Convolutional Autoencoder nén và tái tạo các mẫu phổ Log-Mel bình thường qua nút cổ chai $\text{latent\_dim} = 32$. Để tương thích với ONNX và Static INT8 Quantization trên CPU, kiến trúc CAE chỉ dùng các toán tử chuẩn: \texttt{Conv2d}, \texttt{BatchNorm2d}, \texttt{ReLU} ở nhánh mã hóa (\textit{encoder}) và \texttt{ConvTranspose2d} ở nhánh giải mã (\textit{decoder}).
+
+CAE dùng hàm mất mát MSE, bộ tối ưu Adam ($\text{lr} = 10^{-3}$, $\text{batch\_size} = 64$, tối đa $50\text{ epochs}$) và \textit{early stopping} ($\text{patience} = 7$) dựa trên mất mát của \texttt{val\_normal}. Khi suy luận trên đoạn âm thanh dài $10\text{ giây}$, điểm bất thường của file là trung bình MSE của tất cả patch. Hình~\ref{fig:arch-cae} mô tả cấu trúc \textit{encoder}--\textit{decoder} ($187\,553$ tham số) của nhánh học sâu dựa trên tái tạo.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{graphics/results/09_arch_cae.png}
+\caption{Kiến trúc nhánh \texttt{Log-Mel + ConvAutoencoder (CAE)} ($187\,553$ tham số): các tầng mã hóa/giải mã đối xứng quanh nút cổ chai $\text{latent\_dim}=32$, tính trung bình MSE trên $8$ patch và lượng tử hóa Static INT8 ($0{,}723 \rightarrow 0{,}224\text{ MB}$).}
+\label{fig:arch-cae}
+\end{figure}
+
+Hình~\ref{fig:arch-cae} thể hiện bốn tầng \texttt{Conv2d} giảm kích thước từ $(1, 64, 64)$ xuống $(64, 4, 4)$, nối qua tầng tuyến tính nén về $\text{latent\_dim} = 32$ rồi giải mã đối xứng bằng \texttt{ConvTranspose2d}. Nhờ chỉ dùng các toán tử chuẩn thân thiện với phần cứng, mạng $187\,553$ \textit{params} nén gọn $3{,}22\times$ khi lượng tử hóa Static INT8 ($0{,}723 \rightarrow 0{,}224\text{ MB}$). Điểm bất thường của đoạn âm thanh là trung bình MSE trên toàn bộ $8$ patch trượt.
+
+\subsection{EfficientAT (\texttt{mn10\_as}) và Cosine kNN}
+Phương pháp thứ ba dùng mô hình nền tảng âm thanh gọn nhẹ \textbf{EfficientAT \texttt{mn10\_as}}~\cite{efficientat}. Đây là kiến trúc kiểu MobileNetV3, được tiền huấn luyện trên AudioSet bằng cách chưng cất tri thức từ Transformer sang CNN. Thực nghiệm bỏ nhánh phân loại cuối của AudioSet và đóng băng phần trích xuất đặc trưng (\texttt{features}), tức không cập nhật trọng số trên dữ liệu nhà máy. Mô hình còn $2\,971\,664$ tham số hoạt động trong tổng $4\,876\,831$ tham số của checkpoint đầy đủ.
+
+Trên tập \texttt{train} ($800$ tệp \texttt{normal} của miền \texttt{source}), hệ thống chuẩn hóa các vector nhúng $z_i \in \mathbb{R}^d$ rồi lưu vào bộ nhớ (\textit{memory bank}), chiếm khoảng $2{,}93\text{ MB}$ trong \texttt{scorer.joblib}. Điểm bất thường của mẫu kiểm thử $z$ là khoảng cách cosine trung bình đến $k = 5$ láng giềng gần nhất trong \texttt{train}:
+\begin{equation}
+    S_{\text{kNN}}(z) = \frac{1}{k} \sum_{i \in \mathcal{N}_k(z)} \left(1 - \frac{z^\top z_i}{\|z\|_2 \|z_i\|_2}\right)
+\end{equation}
+Điểm càng lớn thì mẫu càng khác biệt với phân phối bình thường. Hình~\ref{fig:arch-efficientat} minh họa luồng xử lý: lấy mẫu lại ở $32\text{ kHz}$, đi qua backbone đã đóng băng và chấm điểm bằng \textit{Cosine kNN}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{graphics/results/10_arch_efficientat.png}
+\caption{Kiến trúc nhánh \texttt{EfficientAT (mn10\_as) + Cosine kNN}: lấy mẫu lại ở $32\text{ kHz}$, trích xuất phổ HTK Log-Mel, chạy qua backbone MobileNetV3-Large đã đóng băng ($2\,971\,664$ tham số hoạt động) và chấm điểm khoảng cách cosine đến $k=5$ láng giềng trong bộ nhớ của $800$ tệp \texttt{train}.}
+\label{fig:arch-efficientat}
+\end{figure}
+
+Hình~\ref{fig:arch-efficientat} chia quy trình EfficientAT thành hai chặng rõ rệt. Ở chặng A, tín hiệu $16\text{ kHz}$ được lấy mẫu lại lên $32\text{ kHz}$, lọc \textit{pre-emphasis} ($\alpha = 0{,}97$) và chuyển thành phổ HTK Log-Mel $(1, 128, 1001)$ trước khi đi qua backbone \textit{frozen} ($2\,971\,664$ \textit{active params}). Ở chặng B, vector nhúng $960$ chiều qua chuẩn hóa \texttt{FeatureScaler} và $L_2$-norm để chấm khoảng cách cosine tới $k=5$ láng giềng gần nhất trong ngân hàng bộ nhớ $800$ tệp \texttt{train\_normal} ($2{,}93\text{ MB}$).
+
+\subsection{Chọn ngưỡng vận hành và lượng tử hóa ONNX Static INT8}
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Chốt ngưỡng cố định:} Với cả ba mô hình, ngưỡng quyết định $\tau$ lấy tại phân vị thứ $95$ (\texttt{p95}) của điểm bất thường trên \texttt{val\_normal}. Sau đó, giữ nguyên ngưỡng này khi đánh giá cả miền \texttt{source} lẫn miền \texttt{target} trong tập \texttt{test}.
+    \item \textbf{Xuất ONNX và lượng tử hóa Static INT8 PTQ:} Xuất hai mô hình PyTorch (CAE với $187\,553$ tham số và EfficientAT \texttt{mn10\_as} với $2\,971\,664$ tham số hoạt động) sang ONNX FP32, rồi đối chiếu sai số đầu ra với PyTorch. Tiếp theo, ONNX Runtime~\cite{onnxruntime} thực hiện lượng tử hóa Static INT8 (định dạng \texttt{QDQ}) bằng tập hiệu chuẩn gồm $100$ mẫu, lấy từ $100$ tệp khác nhau trong \texttt{shuffled train\_normal}. Tập này không trùng với \texttt{val\_normal} hay \texttt{test}.
+    \item \textbf{Tái hiệu chuẩn EfficientAT INT8:} Ngoài biến thể ghép trực tiếp giữa trọng số INT8 và bộ chấm điểm FP32, thực nghiệm chạy lại $800$ embedding \texttt{train\_normal} và $200$ embedding \texttt{val\_normal} qua chính mô hình ONNX INT8. Từ đó, xây lại ngân hàng bộ nhớ \texttt{cosine\_knn} trên \texttt{train\_normal} và tính lại ngưỡng \texttt{p95} trên \texttt{val\_normal}. Cả hai bước đều không dùng nhãn \texttt{anomaly} hoặc dữ liệu \texttt{test}.
+\end{itemize}

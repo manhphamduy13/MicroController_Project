@@ -1,0 +1,149 @@
+\section{Triển khai thực tế, kiểm thử và xử lý sự cố}
+\label{sec:testing}
+
+Mã nguồn hoàn chỉnh được biên dịch bằng GNU Tools for STM32 trên STM32CubeIDE, sau đó nạp trực tiếp xuống kit XNUCLEO-F103RB gắn sẵn Grove Base Shield cùng đầy đủ hai module đèn \texttt{ACLAB\_HCMUT}, hai module nút nhấn, cảm biến DHT20 và màn hình OhStem I2C LCD1602.
+
+\subsection{Kết quả biên dịch và chiếm dụng bộ nhớ}
+\label{subsec:build_memory}
+
+Toàn bộ quá trình biên dịch hoàn tất sau \SI{6.5}{\second} với kết quả \texttt{0 errors} và \texttt{4 warnings}. Cả bốn cảnh báo đều thuộc loại \texttt{-Wformat-truncation} phát sinh trong \texttt{format\_line2()} của tệp \texttt{lcd.c}, khi trình biên dịch thấy bộ đệm dòng 17 byte (\texttt{LCD\_COLS + 1}) có thể bị cắt nếu số nguyên 32-bit \texttt{t\_int} đạt giá trị lớn. Thực tế, dải đo nhiệt độ của DHT20 nằm gọn trong hai chữ số nên chuỗi định dạng luôn vừa khít 16 cột, không có nguy cơ tràn hay mất ký tự.
+
+Bảng~\ref{tab:memory_usage} tổng hợp kích thước các phân vùng bộ nhớ từ đầu ra \texttt{arm-none-eabi-size} so với dung lượng của vi điều khiển STM32F103RBT6 (Flash \SI{128}{KB}, SRAM \SI{20}{KB}).
+
+\begin{table}[H]
+\centering
+\caption{Thống kê tài nguyên bộ nhớ sau khi biên dịch \texttt{traffic\_light.elf}.}
+\label{tab:memory_usage}
+\begin{tabular}{@{}lrrp{5.8cm}@{}}
+\toprule
+Phân vùng & Kích thước (byte) & Tỷ lệ ước tính & Ý nghĩa \\
+\midrule
+\texttt{.text} & 25\,744 & -- & Mã lệnh chương trình và hằng số chỉ đọc \\
+\texttt{.data} & 120 & -- & Biến toàn cục có khởi tạo (nạp từ Flash sang RAM) \\
+\texttt{.bss} & 2\,696 & -- & Biến toàn cục không khởi tạo và hàng đợi \texttt{scheduler} \\
+\midrule
+Flash (\texttt{text}+\texttt{data}) & 25\,864 & $\approx$ 20,1\% / 128 KB & Dư gần bốn phần năm bộ nhớ chương trình \\
+SRAM (\texttt{data}+\texttt{bss}) & 2\,816 & $\approx$ 13,7\% / 20 KB & Phần lớn RAM còn trống cho stack khi gọi hàm \\
+Tổng (\texttt{dec} / \texttt{hex}) & 28\,560 / \texttt{0x6f90} & -- & Giá trị tổng do trình biên dịch báo cáo \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Mức chiếm dụng này khá nhẹ. Firmware giữ lại xấp xỉ 80\% Flash và hơn 86\% SRAM cho các tính năng mở rộng về sau mà chưa cần bật bất kỳ cờ cắt giảm mã đặc biệt nào ngoài thư viện \texttt{newlib-nano} mặc định.
+
+\subsection{Quy trình nạp firmware bằng STM32CubeProgrammer}
+\label{subsec:flashing}
+
+Nạp mã qua cổng \textbf{STLink} (cổng Micro-USB bên phải cạnh trên board, sát chữ \texttt{LOTUS VN}). Cổng \texttt{USB} nằm ở giữa không dùng để nạp. Trước khi nạp, mở phần mềm STM32CubeProgrammer, chọn giao tiếp \texttt{ST-LINK} ở chế độ \texttt{SWD} rồi bấm \texttt{Connect} để nhận dạng chip STM32F103RB.
+
+Sau khi kết nối ổn định, chọn tab \textit{Erasing \& Programming} và trỏ tới tệp \texttt{traffic\_light.elf} (hoặc \texttt{.hex}) trong thư mục biên dịch. Hai tùy chọn \texttt{Verify programming} và \texttt{Run after programming} được bật sẵn để chương trình tự đối chiếu byte sau khi ghi rồi khởi động vi điều khiển ngay. Chưa tới hai giây là xong. Đèn xanh lá \texttt{LD2} (\texttt{PA5}) nháy đều mỗi \SI{500}{\milli\second} báo hiệu bộ lập lịch đã chạy.
+
+Một lỗi nhỏ dễ gặp khi thao tác trên phần mềm là rút cáp USB lúc cổng ST-Link vẫn đang ở trạng thái \texttt{Connect}. Phiên làm việc cũ bị treo nên lần cắm lại sau phần mềm thường báo mất kết nối hoặc không nhận chip. Cách xử lý gọn nhất là bấm \texttt{Disconnect}, chờ vài giây cho driver USB nạp lại rồi mới bấm \texttt{Connect} lần nữa.
+
+\subsection{Kịch bản và kết quả kiểm thử chức năng}
+\label{subsec:test_cases}
+
+Hệ thống được kiểm thử trực tiếp trên phần cứng thật theo tám kịch bản, phủ đủ các chế độ vận hành lẫn các trường hợp biên. Kết quả ghi nhận ở Bảng~\ref{tab:test_cases}.
+
+\begin{table}[H]
+\centering
+\caption{Các kịch bản kiểm thử trên kit XNUCLEO-F103RB thực tế.}
+\label{tab:test_cases}
+\begin{tabular}{@{}cp{3.5cm}p{4.3cm}p{4.4cm}c@{}}
+\toprule
+STT & Kịch bản & Thao tác & Kết quả mong đợi & Đạt \\
+\midrule
+1 & Auto mặc định (5/3/2 s) & Cấp nguồn, quan sát hai cụm đèn \texttt{TL1}/\texttt{TL2} & Chạy đúng vòng \texttt{R-G} $\rightarrow$ \texttt{R-A} $\rightarrow$ \texttt{G-R} $\rightarrow$ \texttt{A-R}, không bao giờ hai tuyến cùng xanh & Đạt \\
+2 & Manual đổi pha & Vào \texttt{MAN}, nhấn \texttt{BTN\_2} (\texttt{D9}) nhiều lần & Mỗi lần nhấn chuyển ngay sang pha kế tiếp, giữ nguyên trạng thái cho đến lần nhấn sau & Đạt \\
+3 & Chuyển Auto $\leftrightarrow$ Manual & Nhấn \texttt{BTN\_1} (\texttt{D8}) khi đang ở pha giữa chu kỳ & Hai chế độ qua lại mượt, giữ nguyên pha đèn hiện tại, không bị đặt lại về đầu vòng & Đạt \\
+4 & Tuning và ràng buộc pha & Vào \texttt{SET\_RED}/\texttt{AMBER}/\texttt{GREEN}, chỉnh \texttt{BTN\_1} (\texttt{-1s}) hoặc \texttt{BTN\_2} (\texttt{+1s}) rồi bấm \texttt{BTN\_3} & Lưu cấu hình mới, hiện \texttt{SAVED!} trên LCD, tự ép \texttt{Red == Green + Amber} & Đạt \\
+5 & Tác vụ one-shot trên \texttt{PC9} & Bấm nút \texttt{RST} và đếm thời gian & LED phụ \texttt{PC9} bật sau đúng \SI{2}{\second} kể từ lúc khởi động rồi xóa khỏi hàng đợi & Đạt \\
+6 & Đọc cảm biến DHT20 & Quan sát dòng 2 LCD và thử hơ nhẹ gần cảm biến & Nhiệt độ, độ ẩm cập nhật mỗi \SI{2}{\second} theo kiểu không chặn, số liệu thay đổi mượt & Đạt \\
+7 & Chống nhấp nháy LCD & Quan sát màn hình trong lúc đồng hồ đếm ngược & Chữ đứng yên, không chớp tắt do dùng bộ đệm 16 ký tự và so sánh khác biệt trước khi ghi & Đạt \\
+8 & Nhấn giữ nút \texttt{-1s}/\texttt{+1s} & Trong chế độ Tuning, giữ chặt \texttt{BTN\_1} hoặc \texttt{BTN\_2} quá \SI{1}{\second} & Giá trị đổi 1 đơn vị khi mới bấm, sau \SI{1}{\second} tự lặp giảm hoặc tăng mỗi \SI{0.5}{\second} trong khoảng 1--99 s & Đạt \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Mọi kịch bản đều vượt qua ở lần chạy ổn định cuối cùng. Bộ đếm thời gian \texttt{TIM2} duy trì tick \SI{10}{\milli\second} đều đặn, cả bốn nút nhấn đều phản hồi chắc tay nhờ lọc dội ba mẫu, còn màn hình không còn hiện tượng giật ký tự ngay cả khi cả dòng trên lẫn dòng dưới thay đổi liên tục.
+
+\subsection{Hình ảnh kiểm chứng trên phần cứng thực tế}
+\label{subsec:hardware_photos}
+
+Năm ảnh dưới đây chụp trực tiếp trên kit XNUCLEO-F103RB đang chạy firmware hoàn chỉnh, đủ cả ba chế độ vận hành chính lẫn dữ liệu nhiệt độ, độ ẩm từ cảm biến DHT20 trên dòng hai màn hình LCD1602.
+
+\begin{figure}[H]
+\centering
+\begin{minipage}[t]{0.47\textwidth}
+\centering
+\includegraphics[width=\textwidth,height=4.4cm,keepaspectratio]{graphics/vxl/demo_auto_r1_red.jpg}
+\caption{Mode 1 Tự động: LCD hiện \texttt{AUTO R1 RED 06s}, \texttt{T:31.4C H:55\%}, Tuyến 1 sáng Đỏ và Tuyến 2 sáng Xanh.}
+\label{fig:demo_auto_r1_red}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.47\textwidth}
+\centering
+\includegraphics[width=\textwidth,height=4.4cm,keepaspectratio]{graphics/vxl/demo_man_r1_g2.jpg}
+\caption{Mode 1 Thủ công: LCD hiện \texttt{MAN R1-G2}, \texttt{T:31.3C H:55\%}, giữ nguyên pha Tuyến 1 Đỏ và Tuyến 2 Xanh.}
+\label{fig:demo_man_r1_g2}
+\end{minipage}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{minipage}[t]{0.47\textwidth}
+\centering
+\includegraphics[width=\textwidth,height=4.4cm,keepaspectratio]{graphics/vxl/demo_set_red.jpg}
+\caption{Mode 2 Cài đặt đèn Đỏ: LCD hiện \texttt{SET RED: 08s}, \texttt{T:31.4C H:55\%}, ảnh chụp đúng nửa chu kỳ đèn tắt khi nháy \SI{2}{\hertz}.}
+\label{fig:demo_set_red}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.47\textwidth}
+\centering
+\includegraphics[width=\textwidth,height=4.4cm,keepaspectratio]{graphics/vxl/demo_set_amber.jpg}
+\caption{Mode 3 Cài đặt đèn Vàng: LCD hiện \texttt{SET AMBER: 02s}, \texttt{T:31.4C H:55\%}, ảnh chụp đúng nửa chu kỳ đèn tắt khi nháy \SI{2}{\hertz}.}
+\label{fig:demo_set_amber}
+\end{minipage}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{minipage}[t]{0.47\textwidth}
+\centering
+\includegraphics[width=\textwidth,height=4.4cm,keepaspectratio]{graphics/vxl/demo_set_green.jpg}
+\caption{Mode 4 Cài đặt đèn Xanh: LCD hiện \texttt{SET GREEN: 06s}, \texttt{T:31.3C H:55\%}, chỉ nháy Tuyến 1 Xanh và tắt Tuyến 2 để giữ bất biến không hai tuyến cùng Xanh.}
+\label{fig:demo_set_green}
+\end{minipage}
+\end{figure}
+
+Trên ảnh thực tế, chữ hiển thị trực diện sắc nét sau khi cấp đủ nguồn \SI{5}{\volt} và cân chỉnh biến trở tương phản. Ba giá trị cài đặt ở các Hình~\ref{fig:demo_set_red}--\ref{fig:demo_set_green} thỏa đúng ràng buộc $8 = 6 + 2$ giây, khớp với đồng hồ đếm ngược \texttt{AUTO R1 RED 06s} ở Hình~\ref{fig:demo_auto_r1_red}.
+
+\subsection{Ba sự cố thực tế và cách khắc phục}
+\label{subsec:troubleshooting}
+
+Board thật hiếm khi chạy êm ngay từ lần nạp đầu. Quá trình đưa mã nguồn từ IDE xuống kit XNUCLEO-F103RB bản LOTUS VN làm lộ ra ba trục trặc cụ thể cần xử lý tận gốc.
+
+Sự cố đầu tiên nặng nhất: vi điều khiển \textbf{treo cứng ngay khi khởi động}. Mã sinh mặc định từ CubeMX bật chế độ \texttt{RCC\_HSE\_BYPASS} vì kỳ vọng mạch ST-Link bên cạnh cấp xung thạch anh ngoài vào chân \texttt{PH0}. Phiên bản XNUCLEO-F103RB (LOTUS VN) này không xuất xung bypass đó nên hàm cấu hình clock chờ vô hạn rồi kẹt trong \texttt{Error\_Handler()}. Chỉnh \texttt{SystemClock\_Config()} sang bộ dao động nội \texttt{HSI} \SI{8}{\mega\hertz} giải quyết dứt điểm lỗi treo. Quan trọng hơn, cây xung sau chuyển đổi vẫn giữ \texttt{SYSCLK = 8 MHz}, \texttt{APB1 = 4 MHz} và \texttt{TIM2 = 8 MHz}, nên chu kỳ tick \SI{10}{\milli\second} không lệch một nhịp.
+
+Trục trặc kế tiếp nằm ở phần cứng ngoại vi: đèn giao thông sáng sai màu và màn hình LCD không phản hồi. Đọc kỹ chữ in trên PCB module đèn \texttt{ACLAB\_HCMUT} mới thấy bảng mã \texttt{AB-LED} là \texttt{00-OFF}, \texttt{01-YEL}, \texttt{10-GRE}, \texttt{11-RED}, khác với quy ước mặc định ban đầu trong driver. Màn hình OhStem I2C LCD cũng in sẵn địa chỉ \texttt{0x21} thay vì \texttt{0x27} hay \texttt{0x3F} như các mạch PCF8574 đại trà. Nhóm cập nhật lại mảng \texttt{s\_signal\_table} trong \texttt{traffic\_light.c} và đưa \texttt{0x21} lên đầu danh sách dò \texttt{s\_lcd\_probe\_addrs} trong \texttt{lcd.c}. Cắm điện lại là cả hai chạy đúng.
+
+Lỗi cuối cùng thuộc về hiển thị quang học: màn hình LCD đã nhận lệnh nhưng nhìn thẳng chỉ thấy mờ, phải \textbf{nghiêng mắt} mới đọc được chữ. Có hai nguyên nhân đi liền nhau là độ tương phản chỉnh quá thấp và nguồn cấp cho LCD mới dừng ở mức \SI{3.3}{\volt}. Xoay nhẹ biến trở xanh \texttt{CONTRAST} ở mặt sau module I2C cho đến khi ký tự sắc nét, kết hợp kiểm tra công tắc nguồn trên Grove Shield gạt đúng sang \SI{5}{\volt}, giúp màn hình rõ ràng ngay ở góc nhìn trực diện.
+
+\subsection{Phân công công việc nhóm}
+\label{subsec:work_split}
+
+Đề tài do hai sinh viên cùng chia nhỏ phần mềm lẫn phần cứng để kiểm chứng chéo trước khi tích hợp trên board thật. Bảng~\ref{tab:work_split} ghi lại đầu việc chính của từng thành viên.
+
+\begin{table}[H]
+\centering
+\caption{Phân công công việc giữa các thành viên nhóm.}
+\label{tab:work_split}
+\begin{tabular}{@{}clp{7.8cm}@{}}
+\toprule
+MSSV & Họ và tên & Nội dung phụ trách chính \\
+\midrule
+2414109 & Phạm Duy Mạnh & Thiết kế kiến trúc bộ lập lịch $O(1)$ và hàng đợi one-shot, xây dựng ba máy trạng thái (\texttt{Auto}, \texttt{Manual}, \texttt{Tuning}), driver \texttt{traffic\_light.c} và \texttt{button.c}, kiểm tra ràng buộc an toàn giữa hai tuyến. \\
+2412036 & Đoàn Hiếu Minh & Lắp ráp và kiểm tra phần cứng trên XNUCLEO-F103RB, viết driver I2C \texttt{dht20.c} không chặn và \texttt{lcd.c} chống nhấp nháy, xử lý sự cố clock \texttt{HSI}/\texttt{0x21}/tương phản LCD, biên soạn kịch bản kiểm thử và báo cáo. \\
+\bottomrule
+\end{tabular}
+\end{table}

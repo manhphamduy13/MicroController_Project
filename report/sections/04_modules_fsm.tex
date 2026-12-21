@@ -1,0 +1,336 @@
+\section{Các module hỗ trợ và thiết kế máy trạng thái}
+\label{sec:fsm}
+
+\subsection{Các module hỗ trợ ngoại vi}
+\label{subsec:support-modules}
+
+Nút bấm cơ khí luôn phát sinh nhiễu tiếp điểm trong vài mili-giây đầu. Module \texttt{button.c} lọc hiện tượng này bằng ba thanh ghi dịch mẫu (\texttt{s\_reg0}, \texttt{s\_reg1}, \texttt{s\_reg2}) quét ở chu kỳ 10 ms. Một trạng thái mới chỉ được công nhận khi ba mẫu liên tiếp trùng nhau, tương ứng khoảng ổn định 30 ms. Cực tính tích cực gom về duy nhất macro \texttt{BUTTON\_ACTIVE\_LEVEL} trong \texttt{button.h} (mặc định \texttt{GPIO\_PIN\_RESET} cho ngõ vào Pull-Up nội), đổi sang module active-high chỉ tốn đúng một dòng sửa. Nếu người dùng giữ nút từ 1000 ms trở lên, cờ nhấn giữ bật lên rồi tự phát lại mỗi 500 ms để tăng giá trị thời gian nhanh gọn. Cả \texttt{isButtonPressed()} lẫn \texttt{isButtonLongPressed()} đều tự xóa cờ ngay khi đọc. Cơ chế đọc xóa này chặn đứng lỗi một lần nhấn kéo theo hai lần chuyển trạng thái ở hai chu kỳ kế tiếp.
+
+Driver \texttt{traffic\_light.c} ánh xạ bốn trạng thái màu của mỗi tuyến đèn xuống cặp chân A/B thông qua bảng hằng \texttt{s\_signal\_table}. Các tổ hợp bit bám sát ký hiệu in lụa \texttt{AB-LED} trên bo mở rộng \texttt{ACLAB\_HCMUT}, được tóm tắt ở \Cref{tab:signal-table}. Chốt an toàn quan trọng nhất nằm ngay trong \texttt{traffic\_set\_both()}: nếu cả \texttt{r1} và \texttt{r2} cùng mang giá trị \texttt{TL\_GREEN}, hàm lập tức ép cả hai về \texttt{TL\_RED}. Rào chắn tầng thấp này ngăn kịch bản xung đột giao lộ ngay cả khi tầng FSM phát sinh sai sót.
+
+\begin{table}[H]
+    \centering
+    \caption{Bảng tín hiệu 2 bit khớp module \texttt{ACLAB\_HCMUT} trong \texttt{traffic\_light.c}.}
+    \label{tab:signal-table}
+    \begin{tabular}{@{}lccc@{}}
+        \toprule
+        Trạng thái đèn & Chân A & Chân B & Mã nhị phân \\
+        \midrule
+        \texttt{TL\_OFF} & \texttt{GPIO\_PIN\_RESET} & \texttt{GPIO\_PIN\_RESET} & \texttt{00} \\
+        \texttt{TL\_AMBER} & \texttt{GPIO\_PIN\_RESET} & \texttt{GPIO\_PIN\_SET} & \texttt{01} \\
+        \texttt{TL\_GREEN} & \texttt{GPIO\_PIN\_SET} & \texttt{GPIO\_PIN\_RESET} & \texttt{10} \\
+        \texttt{TL\_RED} & \texttt{GPIO\_PIN\_SET} & \texttt{GPIO\_PIN\_SET} & \texttt{11} \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+Cảm biến nhiệt ẩm DHT20 giao tiếp qua \texttt{I2C1} ở địa chỉ 7 bit \texttt{0x38} (tức \texttt{0x70} sau khi dịch trái theo quy ước STM32 HAL). Gọi \texttt{HAL\_Delay(80)} để chờ cảm biến đo sẽ làm đứng bộ lập lịch 8 tick. Vì vậy \texttt{dht20.c} dùng máy trạng thái hai bước không chặn gồm \texttt{DHT20\_STATE\_IDLE} và \texttt{DHT20\_STATE\_WAIT\_MEAS}, tuyệt đối không có \texttt{HAL\_Delay()}. Cứ mỗi 20 lần gọi ở chu kỳ 100 ms (2 s), module gửi lệnh kích đo \texttt{\{0xAC, 0x33, 0x00\}}, nghỉ đúng 1 tick (100 ms, dư hơn ngưỡng 80 ms của datasheet) rồi đọc 7 byte với timeout 20 ms. Dữ liệu chỉ được cập nhật vào \texttt{g\_temperature\_c} và \texttt{g\_humidity\_pct} khi bit bận bằng 0 (thử lại tối đa 3 lần nếu còn bận) và mã kiểm lỗi CRC-8 đa thức \texttt{0x31} (khởi tạo \texttt{0xFF}) khớp byte thứ bảy.
+
+Màn hình LCD1602 nối qua IC mở rộng I2C PCF8574 hoạt động ở chế độ 4 bit. Module \texttt{lcd.c} cung cấp tiện ích \texttt{lcd\_scan\_i2c()} để quét dải địa chỉ \texttt{0x08}--\texttt{0x77}, đồng thời tự dò địa chỉ trong \texttt{lcd\_init()} với \texttt{0x21} (module OhStem) xếp đầu danh sách và bỏ qua \texttt{0x38} của DHT20. Các lệnh \texttt{HAL\_Delay()} chỉ xuất hiện trong hàm khởi tạo trước khi bộ lập lịch bắt đầu chạy. Tại chu kỳ làm tươi 250 ms, \texttt{lcd\_task()} luôn đệm khoảng trắng cho đủ 16 ký tự mỗi dòng rồi so sánh với hai bộ đệm \texttt{s\_prev\_line1} và \texttt{s\_prev\_line2}. Dòng nào thực sự đổi nội dung mới được gửi xuống I2C, triệt tiêu hoàn toàn hiện tượng nhấp nháy do lệnh xóa màn hình. Giá trị nhiệt độ và độ ẩm cũng được quy đổi bằng phép toán số nguyên (\texttt{temp\_x10}, \texttt{h\_int}) thay vì định dạng \texttt{\%f} của \texttt{snprintf()}, giúp firmware không phải kéo thêm hỗ trợ dấu phẩy động nặng nề của thư viện \texttt{newlib-nano}. Ở chế độ Tự động, hàm \texttt{format\_line1()} hiển thị một bộ đếm ngược Đỏ liền mạch cho tuyến 1: khi đang ở \texttt{AUTO\_RED\_GREEN}, màn hình in \texttt{AUTO R1 RED 05s..03s} (cộng thêm thời lượng đèn vàng \texttt{amber\_s}), sang \texttt{AUTO\_RED\_AMBER} tiếp nối ngay \texttt{AUTO R1 RED 02s..01s}, rồi chuyển sang \texttt{AUTO R1 GRE} và \texttt{AUTO R1 YEL}.
+
+\subsection{Thiết kế ba máy trạng thái}
+\label{subsec:fsm-design}
+
+Toàn bộ ba tệp \texttt{fsm\_automatic.c}, \texttt{fsm\_manual.c} và \texttt{fsm\_tuning.c} tuân thủ năm quy tắc cứng khi chuyển hóa sơ đồ sang mã C: mỗi mũi tên tương ứng đúng một nhánh \texttt{if}/\texttt{else if}; gán tường minh trạng thái đích cho \texttt{g\_status}; nạp lại toàn bộ bộ định thời của trạng thái đích (đồng thời hủy bộ định thời không dùng); xóa cả cờ nút đã xử lý lẫn cờ cũ sót lại; luôn có nhánh \texttt{default} đưa hệ thống quay về \texttt{AUTO\_RED\_GREEN}. Cả bốn nút bấm vật lý đều được khai thác với vai trò riêng cho vận hành và cài đặt, tóm tắt tại \Cref{tab:button-mapping}.
+
+\begin{table}[H]
+    \centering
+    \caption{Chức năng bốn nút bấm xuyên suốt các chế độ vận hành và cài đặt.}
+    \label{tab:button-mapping}
+    \begin{tabularx}{\textwidth}{@{}lXX@{}}
+        \toprule
+        Nút bấm & Mode 1 (Tự động / Thủ công) & Mode 2, 3, 4 (Cài đặt) \\
+        \midrule
+        \texttt{BTN\_MODE} (0) & Sang Mode 2 (\texttt{SET\_RED}) & Sang màu kế tiếp / về Mode 1 \\
+        \texttt{BTN\_DEC\_TOGGLE} (1) & Đổi qua lại Auto $\leftrightarrow$ Manual & Giảm \texttt{-1 s} (hỗ trợ nhấn giữ) \\
+        \texttt{BTN\_INC\_NEXT} (2) & Đổi pha thủ công (chỉ Manual) & Tăng \texttt{+1 s} (hỗ trợ nhấn giữ) \\
+        \texttt{BTN\_SAVE} (3) & Không sử dụng & Lưu cấu hình, hiện \texttt{SAVED!} \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+Từ cấp độ tổng thể, nhấn \texttt{BTN\_0} (\texttt{BTN\_MODE}) liên tiếp sẽ luân chuyển hệ thống qua Mode 1 (gồm hai chế độ con \texttt{AUTO} và \texttt{MAN}), Mode 2 (\texttt{SET\_RED}), Mode 3 (\texttt{SET\_AMBER}), Mode 4 (\texttt{SET\_GREEN}) rồi quay lại \texttt{AUTO\_RED\_GREEN} ở Mode 1 như minh họa trong \Cref{fig:fsm-top-modes}.
+
+\begin{figure}[H]
+    \centering
+    \begin{tikzpicture}[
+        state/.style={
+            rectangle, rounded corners=4pt, draw=black!80, thick,
+            minimum width=2.65cm, minimum height=1.25cm,
+            align=center, font=\footnotesize
+        },
+        arr/.style={->, >=latex, thick, draw=black!80},
+        lbl/.style={font=\scriptsize, fill=white, inner sep=1.5pt}
+    ]
+        \node[font=\scriptsize] (init) at (-5.25, 1.55) {\texttt{SYS\_INIT}};
+        \node[state, fill=blue!10]   (m1) at (-5.25, 0) {\textbf{Mode 1}\\\texttt{AUTO $\leftrightarrow$ MAN}\\\scriptsize (\texttt{BTN\_1})};
+        \node[state, fill=red!12]    (m2) at (-1.75, 0) {\textbf{Mode 2}\\\texttt{SET\_RED}};
+        \node[state, fill=orange!15] (m3) at ( 1.75, 0) {\textbf{Mode 3}\\\texttt{SET\_AMBER}};
+        \node[state, fill=green!12]  (m4) at ( 5.25, 0) {\textbf{Mode 4}\\\texttt{SET\_GREEN}};
+
+        \draw[arr] (init) -- (m1.north);
+        \draw[arr] (m1.east) -- node[lbl, above=2pt] {\texttt{BTN\_0}} (m2.west);
+        \draw[arr] (m2.east) -- node[lbl, above=2pt] {\texttt{BTN\_0}} (m3.west);
+        \draw[arr] (m3.east) -- node[lbl, above=2pt] {\texttt{BTN\_0}} (m4.west);
+
+        \draw[arr] (m4.south) -- (5.25, -1.25) -- node[lbl, pos=0.5] {\texttt{BTN\_0} (quay về \texttt{AUTO\_RED\_GREEN})} (-5.25, -1.25) -- (m1.south);
+    \end{tikzpicture}
+    \caption{Sơ đồ máy trạng thái chuyển đổi vòng giữa bốn chế độ chính của hệ thống.}
+    \label{fig:fsm-top-modes}
+\end{figure}
+
+Trong Mode 1 Tự động (\Cref{fig:fsm-auto}), hàm \texttt{fsm\_automatic\_run()} chạy chu trình khép kín bốn pha an toàn: \texttt{AUTO\_RED\_GREEN} chuyển sang \texttt{AUTO\_RED\_AMBER} khi hết \texttt{g\_time\_green\_ms}, tiếp tục sang \texttt{AUTO\_GREEN\_RED} sau \texttt{g\_time\_amber\_ms}, sang \texttt{AUTO\_AMBER\_RED} và lặp lại. Biến \texttt{g\_phase\_remaining\_s} được làm tròn lên theo công thức $(t_{\text{rem}} + 999) / 1000$ để LCD hiển thị đếm ngược mượt mà từ đúng giây ban đầu.
+
+\begin{figure}[H]
+    \centering
+    \begin{tikzpicture}[
+        state/.style={
+            rectangle, rounded corners=4pt, draw=black!80, thick,
+            minimum width=3.55cm, minimum height=1.2cm,
+            align=center, font=\footnotesize
+        },
+        exitnode/.style={
+            rectangle, rounded corners=3pt, draw=black!75, thick,
+            minimum width=3.3cm, minimum height=0.85cm,
+            align=center, font=\footnotesize
+        },
+        arr/.style={->, >=latex, thick, draw=black!80},
+        lbl/.style={font=\scriptsize, fill=white, inner sep=1.5pt}
+    ]
+        \draw[dashed, rounded corners=6pt, draw=black!50, fill=gray!4] (-6.0, -2.25) rectangle (6.0, 2.75);
+        \node[font=\scriptsize\itshape, text=black!65] at (0, 2.48) {Vùng trạng thái \texttt{AUTO\_*} (Mode 1 -- Tự động)};
+
+        \node[font=\scriptsize] (init) at (-3.75, 3.35) {\texttt{SYS\_INIT}};
+        \node[state, fill=green!10]  (s1) at (-3.75,  1.35) {\texttt{AUTO\_RED\_GREEN}\\\scriptsize R1: Đỏ, R2: Xanh};
+        \node[state, fill=orange!12] (s2) at ( 3.75,  1.35) {\texttt{AUTO\_RED\_AMBER}\\\scriptsize R1: Đỏ, R2: Vàng};
+        \node[state, fill=green!10]  (s3) at ( 3.75, -1.25) {\texttt{AUTO\_GREEN\_RED}\\\scriptsize R1: Xanh, R2: Đỏ};
+        \node[state, fill=orange!12] (s4) at (-3.75, -1.25) {\texttt{AUTO\_AMBER\_RED}\\\scriptsize R1: Vàng, R2: Đỏ};
+
+        \draw[arr] (init) -- (s1.north);
+        \draw[arr] (s1.east) -- node[lbl, above=2pt] {\texttt{TIMER\_TRAFFIC} (\texttt{g\_time\_green\_ms})} (s2.west);
+        \draw[arr] (s2.south) -- node[lbl, right=3pt, align=left] {\texttt{TIMER\_TRAFFIC}\\(\texttt{g\_time\_amber\_ms})} (s3.north);
+        \draw[arr] (s3.west) -- node[lbl, below=2pt] {\texttt{TIMER\_TRAFFIC} (\texttt{g\_time\_green\_ms})} (s4.east);
+        \draw[arr] (s4.north) -- node[lbl, left=3pt, align=right] {\texttt{TIMER\_TRAFFIC}\\(\texttt{g\_time\_amber\_ms})} (s1.south);
+
+        \node[exitnode, fill=blue!10] (em) at (-2.75, -3.45) {\texttt{MAN\_*} (cùng pha)};
+        \node[exitnode, fill=red!12]  (es) at ( 2.75, -3.45) {\texttt{MODE\_SET\_RED}};
+
+        \draw[arr] (-2.75, -2.25) -- node[lbl, left=2pt] {\texttt{BTN\_1}} (em.north);
+        \draw[arr] ( 2.75, -2.25) -- node[lbl, right=2pt] {\texttt{BTN\_0}} (es.north);
+    \end{tikzpicture}
+    \caption{Máy trạng thái chế độ Tự động (Mode 1 -- Automatic).}
+    \label{fig:fsm-auto}
+\end{figure}
+
+Ở chế độ Thủ công (\Cref{fig:fsm-manual}), \texttt{fsm\_manual\_run()} giữ nguyên cặp đèn cho đến khi nhận cờ \texttt{BTN\_2} (\texttt{BTN\_INC\_NEXT}). Mỗi lần bấm đưa giao lộ sang đúng pha an toàn kế tiếp theo cùng thứ tự vòng của chế độ Tự động. Nhấn \texttt{BTN\_1} (\texttt{BTN\_DEC\_TOGGLE}) ở bất kỳ pha nào sẽ trả quyền điều khiển lại cho chế độ Tự động ngay tại pha tương ứng.
+
+\begin{figure}[H]
+    \centering
+    \begin{tikzpicture}[
+        state/.style={
+            rectangle, rounded corners=4pt, draw=black!80, thick,
+            minimum width=3.55cm, minimum height=1.2cm,
+            align=center, font=\footnotesize
+        },
+        exitnode/.style={
+            rectangle, rounded corners=3pt, draw=black!75, thick,
+            minimum width=3.3cm, minimum height=0.85cm,
+            align=center, font=\footnotesize
+        },
+        arr/.style={->, >=latex, thick, draw=black!80},
+        lbl/.style={font=\scriptsize, fill=white, inner sep=1.5pt}
+    ]
+        \draw[dashed, rounded corners=6pt, draw=black!50, fill=gray!4] (-6.0, -2.25) rectangle (6.0, 2.75);
+        \node[font=\scriptsize\itshape, text=black!65] at (0, 2.48) {Vùng trạng thái \texttt{MAN\_*} (Mode 1 -- Thủ công)};
+
+        \node[state, fill=blue!10] (m1) at (-3.75,  1.35) {\texttt{MAN\_RED\_GREEN}\\\scriptsize R1: Đỏ, R2: Xanh};
+        \node[state, fill=blue!10] (m2) at ( 3.75,  1.35) {\texttt{MAN\_RED\_AMBER}\\\scriptsize R1: Đỏ, R2: Vàng};
+        \node[state, fill=blue!10] (m3) at ( 3.75, -1.25) {\texttt{MAN\_GREEN\_RED}\\\scriptsize R1: Xanh, R2: Đỏ};
+        \node[state, fill=blue!10] (m4) at (-3.75, -1.25) {\texttt{MAN\_AMBER\_RED}\\\scriptsize R1: Vàng, R2: Đỏ};
+
+        \draw[arr] (m1.east)  -- node[lbl, above=2pt] {\texttt{BTN\_2}} (m2.west);
+        \draw[arr] (m2.south) -- node[lbl, right=3pt] {\texttt{BTN\_2}} (m3.north);
+        \draw[arr] (m3.west)  -- node[lbl, below=2pt] {\texttt{BTN\_2}} (m4.east);
+        \draw[arr] (m4.north) -- node[lbl, left=3pt]  {\texttt{BTN\_2}} (m1.south);
+
+        \node[exitnode, fill=green!10] (ea) at (-2.75, -3.45) {\texttt{AUTO\_*} (cùng pha)};
+        \node[exitnode, fill=red!12]   (es) at ( 2.75, -3.45) {\texttt{MODE\_SET\_RED}};
+
+        \draw[arr] (-2.75, -2.25) -- node[lbl, left=2pt] {\texttt{BTN\_1}} (ea.north);
+        \draw[arr] ( 2.75, -2.25) -- node[lbl, right=2pt] {\texttt{BTN\_0}} (es.north);
+    \end{tikzpicture}
+    \caption{Máy trạng thái chế độ Thủ công (Mode 1 -- Manual).}
+    \label{fig:fsm-manual}
+\end{figure}
+
+Ba chế độ cài đặt trong \texttt{fsm\_tuning.c} gồm \texttt{MODE\_SET\_RED} (\Cref{fig:fsm-set-red}), \texttt{MODE\_SET\_AMBER} (\Cref{fig:fsm-set-amber}) và \texttt{MODE\_SET\_GREEN} (\Cref{fig:fsm-set-green}) dùng chung một mẫu hành vi nhất quán với một trạng thái duy nhất mỗi chế độ. Hệ thống nháy đèn ở chu kỳ \texttt{TUNING\_BLINK\_MS = 250} ms (tần số 2 Hz) để báo hiệu màu đang chỉnh. Bốn nhánh lặp nội tại tách biệt hoàn toàn từng sự kiện: \texttt{TIMER\_BLINK} đảo đèn, nhấn hoặc nhấn giữ \texttt{BTN\_1} giảm giá trị tạm (\texttt{-1 s}, quay vòng 1 xuống 99), \texttt{BTN\_2} tăng giá trị tạm (\texttt{+1 s}, quay vòng 99 về 1), còn \texttt{BTN\_3} gọi \texttt{apply\_saved\_timing()} để ràng buộc rồi lưu cấu hình và bật chữ \texttt{SAVED!} trên LCD trong 1,5 giây. Nếu bấm \texttt{BTN\_0} sang chế độ kế tiếp mà chưa nhấn \texttt{BTN\_3}, thay đổi tạm trong \texttt{g\_temp\_*\_s} bị hủy bỏ, giữ nguyên thời lượng đang chạy.
+
+\begin{figure}[H]
+    \centering
+    \begin{tikzpicture}[
+        state/.style={
+            rectangle, rounded corners=4pt, draw=black!80, thick,
+            minimum width=4.0cm, minimum height=1.55cm,
+            align=center, font=\footnotesize
+        },
+        side/.style={
+            rectangle, rounded corners=3pt, draw=black!70, thick,
+            text width=2.95cm, minimum height=1.35cm,
+            align=center, font=\scriptsize
+        },
+        arr/.style={->, >=latex, thick, draw=black!80},
+        slbl/.style={font=\scriptsize, fill=white, inner sep=1.5pt, align=center}
+    ]
+        \node[side, fill=gray!8] (entry) at (-5.2, 0) {
+            \textbf{Khởi tạo Mode 2}\\
+            \texttt{g\_temp\_red\_s = red/1000}\\
+            \texttt{g\_blink\_on = 1}\\
+            \texttt{T\_BLINK = 250 ms}
+        };
+        \node[state, fill=red!12] (s) at (0, 0) {
+            \textbf{Mode 2}\\
+            \texttt{MODE\_SET\_RED}\\
+            \scriptsize Nháy Đỏ cả 2 tuyến
+        };
+        \node[side, fill=orange!12] (exit) at (5.2, 0) {
+            \textbf{Thoát Mode 2}\\
+            \texttt{MODE\_SET\_AMBER}\\
+            Hủy \texttt{g\_temp\_red\_s}\\
+            nếu chưa bấm \texttt{BTN\_3}
+        };
+
+        \draw[arr] (entry.east) -- node[slbl, above=2pt] {Vào} (s.west);
+        \draw[arr] (s.east) -- node[slbl, above=2pt] {\texttt{BTN\_0}} (exit.west);
+
+        \draw[arr] (-1.35, 0.78) .. controls (-2.05, 2.2) and (-0.45, 2.2) .. (-0.45, 0.78);
+        \node[slbl, anchor=south] at (-2.25, 2.02) {\texttt{TIMER\_BLINK} (250 ms)\\đảo \texttt{TL\_RED}/\texttt{TL\_OFF} (R1, R2)};
+
+        \draw[arr] (0.45, 0.78) .. controls (0.45, 2.2) and (2.05, 2.2) .. (1.35, 0.78);
+        \node[slbl, anchor=south] at (2.25, 2.02) {\texttt{BTN\_3} (Lưu)\\\texttt{apply\_saved\_timing(RED)}\\bật \texttt{SAVED!}};
+
+        \draw[arr] (-1.35, -0.78) .. controls (-2.05, -2.2) and (-0.45, -2.2) .. (-0.45, -0.78);
+        \node[slbl, anchor=north] at (-2.25, -2.02) {\texttt{BTN\_1} (nhấn / giữ)\\\texttt{g\_temp\_red\_s--} ($1 \to 99$)};
+
+        \draw[arr] (0.45, -0.78) .. controls (0.45, -2.2) and (2.05, -2.2) .. (1.35, -0.78);
+        \node[slbl, anchor=north] at (2.25, -2.02) {\texttt{BTN\_2} (nhấn / giữ)\\\texttt{g\_temp\_red\_s++} ($99 \to 1$)};
+    \end{tikzpicture}
+    \caption{Máy trạng thái chế độ cài đặt thời gian đèn Đỏ (Mode 2 -- \texttt{SET\_RED}).}
+    \label{fig:fsm-set-red}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \begin{tikzpicture}[
+        state/.style={
+            rectangle, rounded corners=4pt, draw=black!80, thick,
+            minimum width=4.0cm, minimum height=1.55cm,
+            align=center, font=\footnotesize
+        },
+        side/.style={
+            rectangle, rounded corners=3pt, draw=black!70, thick,
+            text width=2.95cm, minimum height=1.35cm,
+            align=center, font=\scriptsize
+        },
+        arr/.style={->, >=latex, thick, draw=black!80},
+        slbl/.style={font=\scriptsize, fill=white, inner sep=1.5pt, align=center}
+    ]
+        \node[side, fill=gray!8] (entry) at (-5.2, 0) {
+            \textbf{Khởi tạo Mode 3}\\
+            \texttt{g\_temp\_amber\_s = amb/1000}\\
+            \texttt{g\_blink\_on = 1}\\
+            \texttt{T\_BLINK = 250 ms}
+        };
+        \node[state, fill=orange!15] (s) at (0, 0) {
+            \textbf{Mode 3}\\
+            \texttt{MODE\_SET\_AMBER}\\
+            \scriptsize Nháy Vàng cả 2 tuyến
+        };
+        \node[side, fill=green!12] (exit) at (5.2, 0) {
+            \textbf{Thoát Mode 3}\\
+            \texttt{MODE\_SET\_GREEN}\\
+            Hủy \texttt{g\_temp\_amber\_s}\\
+            nếu chưa bấm \texttt{BTN\_3}
+        };
+
+        \draw[arr] (entry.east) -- node[slbl, above=2pt] {Vào} (s.west);
+        \draw[arr] (s.east) -- node[slbl, above=2pt] {\texttt{BTN\_0}} (exit.west);
+
+        \draw[arr] (-1.35, 0.78) .. controls (-2.05, 2.2) and (-0.45, 2.2) .. (-0.45, 0.78);
+        \node[slbl, anchor=south] at (-2.25, 2.02) {\texttt{TIMER\_BLINK} (250 ms)\\đảo \texttt{TL\_AMBER}/\texttt{TL\_OFF} (R1, R2)};
+
+        \draw[arr] (0.45, 0.78) .. controls (0.45, 2.2) and (2.05, 2.2) .. (1.35, 0.78);
+        \node[slbl, anchor=south] at (2.25, 2.02) {\texttt{BTN\_3} (Lưu)\\\texttt{apply\_saved\_timing(AMBER)}\\bật \texttt{SAVED!}};
+
+        \draw[arr] (-1.35, -0.78) .. controls (-2.05, -2.2) and (-0.45, -2.2) .. (-0.45, -0.78);
+        \node[slbl, anchor=north] at (-2.25, -2.02) {\texttt{BTN\_1} (nhấn / giữ)\\\texttt{g\_temp\_amber\_s--} ($1 \to 99$)};
+
+        \draw[arr] (0.45, -0.78) .. controls (0.45, -2.2) and (2.05, -2.2) .. (1.35, -0.78);
+        \node[slbl, anchor=north] at (2.25, -2.02) {\texttt{BTN\_2} (nhấn / giữ)\\\texttt{g\_temp\_amber\_s++} ($99 \to 1$)};
+    \end{tikzpicture}
+    \caption{Máy trạng thái chế độ cài đặt thời gian đèn Vàng (Mode 3 -- \texttt{SET\_AMBER}).}
+    \label{fig:fsm-set-amber}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \begin{tikzpicture}[
+        state/.style={
+            rectangle, rounded corners=4pt, draw=black!80, thick,
+            minimum width=4.0cm, minimum height=1.55cm,
+            align=center, font=\footnotesize
+        },
+        side/.style={
+            rectangle, rounded corners=3pt, draw=black!70, thick,
+            text width=2.95cm, minimum height=1.35cm,
+            align=center, font=\scriptsize
+        },
+        arr/.style={->, >=latex, thick, draw=black!80},
+        slbl/.style={font=\scriptsize, fill=white, inner sep=1.5pt, align=center}
+    ]
+        \node[side, fill=gray!8] (entry) at (-5.2, 0) {
+            \textbf{Khởi tạo Mode 4}\\
+            \texttt{g\_temp\_green\_s = grn/1000}\\
+            \texttt{g\_blink\_on = 1}\\
+            \texttt{T\_BLINK = 250 ms}
+        };
+        \node[state, fill=green!12] (s) at (0, 0) {
+            \textbf{Mode 4}\\
+            \texttt{MODE\_SET\_GREEN}\\
+            \scriptsize Chỉ nháy Xanh R1 (R2 tắt)
+        };
+        \node[side, fill=blue!10] (exit) at (5.2, 0) {
+            \textbf{Thoát Mode 4}\\
+            \texttt{AUTO\_RED\_GREEN}\\
+            Nạp \texttt{TIMER\_TRAFFIC}\\
+            Xóa \texttt{TIMER\_BLINK}
+        };
+
+        \draw[arr] (entry.east) -- node[slbl, above=2pt] {Vào} (s.west);
+        \draw[arr] (s.east) -- node[slbl, above=2pt] {\texttt{BTN\_0}} (exit.west);
+
+        \draw[arr] (-1.35, 0.78) .. controls (-2.05, 2.2) and (-0.45, 2.2) .. (-0.45, 0.78);
+        \node[slbl, anchor=south] at (-2.25, 2.02) {\texttt{TIMER\_BLINK} (250 ms)\\đảo \texttt{TL\_GREEN} ở R1, R2=\texttt{TL\_OFF}};
+
+        \draw[arr] (0.45, 0.78) .. controls (0.45, 2.2) and (2.05, 2.2) .. (1.35, 0.78);
+        \node[slbl, anchor=south] at (2.25, 2.02) {\texttt{BTN\_3} (Lưu)\\\texttt{apply\_saved\_timing(GREEN)}\\bật \texttt{SAVED!}};
+
+        \draw[arr] (-1.35, -0.78) .. controls (-2.05, -2.2) and (-0.45, -2.2) .. (-0.45, -0.78);
+        \node[slbl, anchor=north] at (-2.25, -2.02) {\texttt{BTN\_1} (nhấn / giữ)\\\texttt{g\_temp\_green\_s--} ($1 \to 99$)};
+
+        \draw[arr] (0.45, -0.78) .. controls (0.45, -2.2) and (2.05, -2.2) .. (1.35, -0.78);
+        \node[slbl, anchor=north] at (2.25, -2.02) {\texttt{BTN\_2} (nhấn / giữ)\\\texttt{g\_temp\_green\_s++} ($99 \to 1$)};
+    \end{tikzpicture}
+    \caption{Máy trạng thái chế độ cài đặt thời gian đèn Xanh (Mode 4 -- \texttt{SET\_GREEN}).}
+    \label{fig:fsm-set-green}
+\end{figure}
+
+\subsection{Chuyển chế độ an toàn và ràng buộc thời gian}
+\label{subsec:safety-timing}
+
+Giao lộ không được phép nhảy pha đột ngột khi đổi chế độ. Hàm \texttt{enter\_manual\_state()} và \texttt{enter\_auto\_state()} luôn ánh xạ 1--1 giữa hai chế độ: đang ở \texttt{AUTO\_GREEN\_RED} mà bấm \texttt{BTN\_DEC\_TOGGLE} thì vào thẳng \texttt{MAN\_GREEN\_RED}, dừng \texttt{TIMER\_TRAFFIC} và xóa cờ cũ của \texttt{BTN\_INC\_NEXT}, \texttt{BTN\_SAVE}, \texttt{BTN\_MODE}. Chiều ngược lại cũng nạp lại đúng thời lượng tương ứng với pha đèn hiện có.
+
+Khi bước vào \texttt{MODE\_SET\_RED}, mã nguồn sao chép ba giá trị đang chạy sang các biến đệm \texttt{g\_temp\_*\_s}, xóa \texttt{TIMER\_TRAFFIC}, kích hoạt \texttt{TIMER\_BLINK} 250 ms rồi dọn sạch toàn bộ cờ nút bằng \texttt{button\_clear\_all()}. Một chi tiết tinh tế nằm tại \texttt{apply\_blink\_output()} khi người dùng chỉnh thời gian đèn Xanh (\texttt{MODE\_SET\_GREEN}). Nếu yêu cầu nháy cả hai tuyến đều sáng Xanh, lớp bảo vệ trong \texttt{traffic\_set\_both()} sẽ lập tức chặn và chuyển thành hai đèn Đỏ. Cách giải quyết dứt khoát là chỉ nháy \texttt{TL\_GREEN} trên \texttt{ROAD\_1} còn \texttt{ROAD\_2} giữ tắt (\texttt{TL\_OFF}), vừa tạo phản hồi thị giác 2 Hz đúng màu Xanh vừa giữ nguyên bất biến cấm hai đường cùng Xanh.
+
+Thời lượng ba màu đèn bị ràng buộc bởi phương trình $T_{\text{red}} = T_{\text{green}} + T_{\text{amber}}$. Hàm \texttt{global\_enforce\_timing(changed\_color)} trong \texttt{global.c} đảm nhận ép bất biến này sau mỗi thao tác chỉnh. Chỉnh Đỏ thì hệ thống giữ Vàng nếu đủ khoảng trống rồi tính lại Xanh (trường hợp Đỏ quá nhỏ thì ghim Xanh bằng 1 s và trừ phần còn lại cho Vàng). Chỉnh Vàng hoặc Xanh thì tính lại Đỏ, nếu tổng vượt ngưỡng \texttt{MAX\_TIME\_SEC = 99} thì thu hẹp màu còn lại cho vừa khít.
+
+Quá trình rà soát mã nguồn \texttt{fsm\_tuning.c} từng lộ ra một rủi ro thực tế: nếu gán thẳng giá trị tạm vào \texttt{g\_time\_*\_ms} mà bỏ sót hoặc gọi lệch thứ tự \texttt{global\_enforce\_timing()}, hai hướng giao thông sẽ lệch chu kỳ nhau ngay khi quay về chế độ Tự động. Hàm \texttt{apply\_saved\_timing(color\_id)} được tách riêng để khóa chặt trình tự thực thi: gọi \texttt{global\_enforce\_timing(color\_id)} trước, sau đó mới ghi đồng bộ cả ba biến \texttt{g\_time\_red\_ms}, \texttt{g\_time\_amber\_ms}, \texttt{g\_time\_green\_ms} và bật \texttt{g\_save\_notice\_flag = 1U}.

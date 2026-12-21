@@ -21,7 +21,16 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "global.h"
+#include "scheduler.h"
+#include "software_timer.h"
+#include "button.h"
+#include "traffic_light.h"
+#include "dht20.h"
+#include "lcd.h"
+#include "fsm_automatic.h"
+#include "fsm_manual.h"
+#include "fsm_tuning.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -62,7 +71,54 @@ static void MX_USART2_UART_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+static void fsm_run_all(void)
+{
+  switch (g_status)
+  {
+    case SYS_INIT:
+    case AUTO_RED_GREEN:
+    case AUTO_RED_AMBER:
+    case AUTO_GREEN_RED:
+    case AUTO_AMBER_RED:
+      fsm_automatic_run();
+      break;
 
+    case MAN_RED_GREEN:
+    case MAN_RED_AMBER:
+    case MAN_GREEN_RED:
+    case MAN_AMBER_RED:
+      fsm_manual_run();
+      break;
+
+    case MODE_SET_RED:
+    case MODE_SET_AMBER:
+    case MODE_SET_GREEN:
+      fsm_tuning_run();
+      break;
+
+    default:
+      g_status = SYS_INIT;
+      break;
+  }
+}
+
+static void heartbeat_led_task(void)
+{
+  HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+}
+
+static void startup_oneshot_task(void)
+{
+  HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_9);
+}
+
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+  if (htim->Instance == TIM2)
+  {
+    SCH_Update();
+  }
+}
 /* USER CODE END 0 */
 
 /**
@@ -98,13 +154,30 @@ int main(void)
   MX_TIM2_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
+  global_init();
+  traffic_init();
+  button_init();
+  lcd_init();
+  dht20_init();
 
+  SCH_Init();
+
+  SCH_Add_Task(timerRun, 0, MS_TO_TICKS(10));
+  SCH_Add_Task(button_reading, 0, MS_TO_TICKS(10));
+  SCH_Add_Task(fsm_run_all, 1, MS_TO_TICKS(10));
+  SCH_Add_Task(dht20_task, 2, MS_TO_TICKS(100));
+  SCH_Add_Task(lcd_task, 3, MS_TO_TICKS(250));
+  SCH_Add_Task(heartbeat_led_task, 5, MS_TO_TICKS(500));
+  SCH_Add_Task(startup_oneshot_task, MS_TO_TICKS(2000), 0);
+
+  HAL_TIM_Base_Start_IT(&htim2);
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+    SCH_Dispatch_Tasks();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -121,16 +194,15 @@ void SystemClock_Config(void)
   RCC_OscInitTypeDef RCC_OscInitStruct = {0};
   RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
 
-  /** Initializes the RCC Oscillators according to the specified parameters
-  * in the RCC_OscInitTypeDef structure.
+  /** Use internal HSI (8 MHz) so the firmware boots reliably on XNUCLEO-F103RB
+  * clones/variants without an external HSE bypass clock from ST-Link.
+  * Resulting clocks match the .ioc exactly:
+  *   SYSCLK = HCLK = 8 MHz, APB1 = 4 MHz, APB1 Timers (TIM2) = 8 MHz, APB2 = 8 MHz
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
-  RCC_OscInitStruct.HSEState = RCC_HSE_BYPASS;
-  RCC_OscInitStruct.HSEPredivValue = RCC_HSE_PREDIV_DIV1;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
   RCC_OscInitStruct.HSIState = RCC_HSI_ON;
-  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
-  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
-  RCC_OscInitStruct.PLL.PLLMUL = RCC_PLL_MUL2;
+  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
+  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_NONE;
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
     Error_Handler();
@@ -140,8 +212,8 @@ void SystemClock_Config(void)
   */
   RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
                               |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
-  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
-  RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV2;
+  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_HSI;
+  RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
   RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV2;
   RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
 
