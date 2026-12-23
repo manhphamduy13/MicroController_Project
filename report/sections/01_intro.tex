@@ -1,9 +1,9 @@
 \section{Giới thiệu bài toán}
 \label{sec:intro}
 
-Đồ án môn Vi xử lý -- Vi điều khiển (CO3009) yêu cầu xây dựng bộ điều khiển đèn giao thông hai tuyến đường trên kit XNUCLEO-F103RB. Trọng tâm kỹ thuật nằm ở cách tổ chức firmware. Hệ thống phải chạy hoàn toàn không chặn (non-blocking), tách bạch rõ phần cứng với logic điều khiển, và vận hành trên bộ lập lịch độ phức tạp $O(1)$.
+Trong chế độ tự động, mỗi tuyến lần lượt được đi, chuyển sang vàng rồi dừng để tuyến còn lại đi. Cùng lúc, vi điều khiển phải nhận nút nhấn, cập nhật màn hình và đọc cảm biến. Nhóm triển khai các chức năng này trên XNUCLEO-F103RB bằng bộ lập lịch hợp tác với tick 10\,ms.
 
-Nhóm gồm hai sinh viên: Phạm Duy Mạnh (MSSV: 2414109) và Đoàn Hiếu Minh (MSSV: 2412036). Toàn bộ mã nguồn, cấu hình phần cứng lẫn quá trình kiểm thử đều bám sát yêu cầu đề bài và triển khai trực tiếp trên board thật, không chỉ dừng ở mô phỏng.
+Mỗi lần TIM2 phát ngắt, \texttt{SCH\_Update()} chỉ kiểm tra tác vụ đầu hàng đợi. Vòng lặp chính thực thi các tác vụ đến hạn. Cách tổ chức này giữ chi phí cập nhật trong ngắt ở mức $O(1)$.
 
 \subsection{Mục tiêu và yêu cầu chức năng}
 
@@ -19,19 +19,21 @@ Hệ thống điều phối một ngã tư hai tuyến đường với bốn tr�
 \midrule
 Chế độ tự động (Auto) & Chuyển luân phiên Đỏ -- Xanh -- Vàng cho hai tuyến theo thời gian đã cài (mặc định 5\,s / 3\,s / 2\,s). \\
 Chế độ thủ công (Manual) & Người dùng chủ động chuyển sang pha kế tiếp bằng nút nhấn, quay về Auto giữ nguyên pha hiện tại. \\
-Chế độ chỉnh giờ (Tuning) & Thay đổi thời gian Đỏ, Vàng, Xanh từ 1--99\,s qua nút nhấn, hiển thị tức thời trên LCD và ràng buộc $T_{\text{Đỏ}} = T_{\text{Xanh}} + T_{\text{Vàng}}$. \\
+Chỉnh thời gian (Tuning) & Thay đổi thời gian Đỏ, Vàng, Xanh từ 1--99\,s qua nút nhấn, hiển thị giá trị tạm trên LCD và ràng buộc $T_{\text{Đỏ}} = T_{\text{Xanh}} + T_{\text{Vàng}}$. \\
 Hiển thị môi trường & Đọc cảm biến DHT20 qua I2C và cập nhật nhiệt độ, độ ẩm lên dòng thứ hai của màn hình LCD1602. \\
 Bộ lập lịch $O(1)$ & Bắt buộc cung cấp \texttt{SCH\_Add\_Task}, \texttt{SCH\_Delete\_Task}, \texttt{SCH\_Update} ($O(1)$) và \texttt{SCH\_Dispatch\_Tasks}, hỗ trợ tác vụ one-shot tự hủy. \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Điểm khó của bài toán không nằm ở từng linh kiện riêng lẻ. Một nút nhấn cần chống dội đều đặn mỗi 10\,ms, cảm biến DHT20 lại tốn thời gian chờ sau lệnh đo, còn LCD1602 giao tiếp I2C tốc độ thấp dễ gây giật hình nếu ghi đè liên tục. Nếu dùng \texttt{HAL\_Delay()} theo cách viết đơn giản, CPU sẽ bị treo cứng và bỏ lỡ thao tác người dùng.
-
+Tác vụ nút nhấn cần lấy mẫu mỗi 10\,ms, trong khi DHT20 cần thời gian để hoàn tất phép đo. Vì vậy, driver gửi lệnh kích đo và đọc kết quả ở hai lần chạy khác nhau. Trong khoảng chờ, bộ lập lịch tiếp tục xử lý đèn và nút. Mỗi giao dịch I2C vẫn dùng hàm HAL đồng bộ.
+\clearpage
 \subsection{Phạm vi và cấu trúc báo cáo}
+Hai module đèn biểu diễn hai hướng của giao lộ. Bốn nút dùng để chọn chế độ, đổi pha và lưu thời lượng. Dòng trên LCD hiển thị trạng thái điều khiển. Dòng dưới hiển thị nhiệt độ, độ ẩm hoặc thông báo lưu.
 
-Phạm vi đồ án gói gọn trong một ngã tư hai tuyến đường sử dụng hai module đèn \texttt{ACLAB\_HCMUT}, bốn nút nhấn cơ (chuyển chế độ, giảm/chuyển Auto--Manual, tăng/đổi pha và lưu giá trị), một màn hình OhStem I2C LCD và một cảm biến DHT20. Báo cáo không bàn sâu về cảm biến đếm lưu lượng xe hay giao tiếp không dây, mà tập trung giải quyết chắc chắn phần lập lịch thời gian thực, máy trạng thái và xử lý sự cố thực tế trên board XNUCLEO-F103RB.
+\begin{figure}[H]\centering
+\includegraphics[width=.82\linewidth,height=8cm,keepaspectratio]{graphics/vxl/demo_auto_r1_red.jpg}
+\caption{Hệ thống trên kit XNUCLEO-F103RB khi vận hành ở chế độ tự động.}
+\end{figure}
 
-Nội dung báo cáo chia thành sáu chương cùng phần tài liệu tham khảo. Chương~\ref{sec:intro} đặt vấn đề và xác định phạm vi. Chương~\ref{sec:hardware} trình bày sơ đồ nối dây thực tế, bảng ánh xạ chân đối chiếu tệp \texttt{traffic\_light.ioc} và các lưu ý cấu hình trên STM32CubeMX.
-
-Hai chương giữa trình bày thiết kế phần mềm. Chương~\ref{sec:scheduler} phân tích kiến trúc phân tầng và cơ chế delta-list của bộ lập lịch $O(1)$. Chương~\ref{sec:fsm} mô tả chi tiết các driver hỗ trợ cùng ba máy trạng thái Auto, Manual và Tuning. Phần còn lại, Chương~\ref{sec:testing}, ghi nhận số liệu biên dịch, kịch bản kiểm thử và ba sự cố thực tế khi chạy board thật; Chương~\ref{sec:conclusion} rút ra đánh giá thẳng thắn kèm hướng mở rộng.
+Chương~\ref{sec:hardware} trình bày cách nối dây và cấu hình xung nhịp. Chương~\ref{sec:scheduler} phân tích cách lập lịch. Chương~\ref{sec:fsm} mô tả từng chuyển đổi giữa Auto, Manual và Tuning. Chương~\ref{sec:testing} hướng dẫn build, nạp và kiểm thử trên mạch. Chương~\ref{sec:conclusion} tổng kết kết quả và giới hạn của hệ thống.

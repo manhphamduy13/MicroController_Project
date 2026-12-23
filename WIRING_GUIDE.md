@@ -174,12 +174,11 @@ Nếu không dùng Grove Base Shield, hãy nối dây Dupont trực tiếp từ 
 
 ## 4. Quy trình nạp code & kiểm thử phần cứng
 
-Thực hiện lần lượt theo **Step 2 & Step 3** trong `Project_Announcement_CO3009.pdf`.
+Xem [hướng dẫn build và nạp](README.md) để dùng đúng project.
 
-### 4.1. Cấu hình & nạp code an toàn (tránh lỗi khóa chip!)
-1. Khi tạo hoặc mở project trong **STM32CubeIDE**, chọn đúng board **`NUCLEO-F103RB`** (`STM32F103RBT6`).
-2. **Bắt buộc kiểm tra** trong file `.ioc`: `SYS → Debug →` **`Serial Wire`** (`PA13 = SWDIO`, `PA14 = SWCLK`).
-   - *Cảnh báo:* Nếu để `No Debug`, sau lần nạp đầu tiên ST-Link sẽ **không thể kết nối lại** để nạp lần 2 (bị "khóa SWD", phải giữ nút `RESET` khi bấm Run/Flash để cứu chip).
+### 4.1. Cấu hình và nạp chương trình
+1. Import thư mục `traffic_light/` vào STM32CubeIDE.
+2. Giữ cấu hình Serial Wire và HSI 8 MHz trong mã nguồn đã có. Không Generate Code từ `.ioc` vì tệp này còn dùng HSE/PLL.
 3. Kiểm tra `TIM2`: `Prescaler = 7999`, `Period = 9` (với `APB1 Timer clock = 8 MHz` → tick `10 ms`).
 4. Build project (`Ctrl + B`), đảm bảo `0 errors`.
 5. Cắm cáp Micro-USB vào cổng **`STLink`** (bên phải cạnh trên board, cạnh chữ `LOTUS VN` — **không** cắm cổng `USB` ở giữa) rồi bấm **Run** (hoặc **Debug**) để nạp firmware.

@@ -1,15 +1,12 @@
-% Biên dịch bằng pdfLaTeX (chạy 2 lần để cập nhật đủ Mục lục, Danh sách hình/bảng và \Cref):
-%   cd report
-%   pdflatex -interaction=nonstopmode report.tex
-%   pdflatex -interaction=nonstopmode report.tex
+% !TeX program = xelatex
 \documentclass[oneside,final]{hcmut-report-vi}
 \usepackage{codespace}
 
 % Encodings & Symbols
-\usepackage{gensymb,textcomp}
+\usepackage{textcomp}
 
 % Better tables
-\usepackage{array,longtable,multicol,multirow,siunitx,tabularx}
+\usepackage{array,longtable,multicol,multirow,tabularx}
 
 % Better enum
 \usepackage{enumitem}
@@ -28,20 +25,37 @@
 \coursename{Vi xử lý -- Vi điều khiển (CO3009)}
 \reporttype{Báo cáo Bài tập lớn}
 \title{Hệ thống đèn giao thông hai tuyến đường trên board XNUCLEO-F103RB}
-% TODO: Thay bằng họ tên giảng viên hướng dẫn chính xác nếu cần
-\advisor{Giảng viên hướng dẫn bộ môn CO3009}
-\stuname{\begin{tabular}[t]{@{}l@{}}Phạm Duy Mạnh -- 2414109 \\ Đoàn Hiếu Minh -- 2412036\end{tabular}}
 
-% ===================================================
-% NỘI DUNG CHÍNH
-% ===================================================
+\advisor{TS. Lê Trọng Nhân}
+\newcommand{\coursegroup}{TN01}
+\newcommand{\projectrepo}{\url{https://github.com/manhphamduy13/MicroController_Project}}
+\stuname{\begin{tabular}{clcc}
+\toprule
+STT & Họ và tên & MSSV & Đóng góp \\
+\midrule
+1 & Phạm Duy Mạnh & 2414109 & 50\% \\
+2 & Đoàn Hiếu Minh & 2412036 & 50\% \\
+\bottomrule
+\end{tabular}}
+\hypersetup{pdftitle={CO3009 - Hệ thống đèn giao thông hai tuyến đường},
+pdfauthor={Phạm Duy Mạnh và Đoàn Hiếu Minh}}
+\Crefname{figure}{Hình}{Hình}
+\Crefname{table}{Bảng}{Bảng}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\compacttable}{\small\singlespacing\setlength{\tabcolsep}{4pt}\renewcommand{\arraystretch}{1.35}}
+\lstset{basicstyle=\ttfamily\footnotesize,lineskip=-1pt,numbers=left,frame=lines,
+ backgroundcolor=\color{blue!3},rulecolor=\color{blue!35!black},xleftmargin=1.4em,
+ aboveskip=8pt,belowskip=8pt,captionpos=t}
+\hyphenpenalty=10000
+\exhyphenpenalty=10000
 \begin{document}
+
 
 \coverpage
 
 % Tạo mục lục và các danh sách
 \pagenumbering{roman}
-\tableofcontents
+{\small\singlespacing\tableofcontents\par}
 \listoffigures
 \listoftables
 \clearpage

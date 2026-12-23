@@ -24,7 +24,7 @@ Ranh giới nghiêm ngặt nhất của thiết kế này là cô lập hoàn to
         };
         \node[layer, fill=green!8] (mod) at (0,-1.55) {
             \textbf{Module hỗ trợ} --- \texttt{software\_timer.c}, \texttt{button.c}, \texttt{traffic\_light.c}, \texttt{dht20.c}, \texttt{lcd.c}\\
-            \footnotesize Chống dội nút, bảng đèn an toàn, I2C non-blocking, định thời mềm
+            \footnotesize Chống dội nút, bảng đèn an toàn, I2C theo từng bước, định thời mềm
         };
         \node[layer, fill=orange!10] (sch) at (0,-3.10) {
             \textbf{Bộ lập lịch hợp tác O(1)} --- \texttt{scheduler.c}\\
@@ -32,7 +32,7 @@ Ranh giới nghiêm ngặt nhất của thiết kế này là cô lập hoàn to
         };
         \node[layer, fill=gray!12] (hal) at (0,-4.65) {
             \textbf{Hardware HAL / Phần cứng} --- \texttt{main.c}, \texttt{TIM2} (10 ms), \texttt{GPIO}, \texttt{I2C1}, \texttt{USART2}\\
-            \footnotesize Lớp duy nhất thao tác trực tiếp với ngoại vi STM32F103RB
+            \footnotesize Các hàm HAL cấu hình và truy cập ngoại vi STM32F103RB
         };
         \draw[arr] (fsm) -- (mod);
         \draw[arr] (mod) -- (sch);
@@ -45,30 +45,137 @@ Ranh giới nghiêm ngặt nhất của thiết kế này là cô lập hoàn to
 \subsection{Bộ lập lịch hợp tác O(1)}
 \label{subsec:o1-scheduler}
 
-Bộ lập lịch tuyến tính quen thuộc phải quét hết danh sách tác vụ trong từng ngắt timer. Trên nhân Cortex-M3 chạy 8 MHz, vòng lặp đó kéo dài thời gian xử lý ISR và làm trễ các ngắt khác khi số lượng tác vụ tăng. Chương trình này giải bài toán bằng hàng đợi trễ (delta-queue) cài đặt trên mảng tĩnh \texttt{SCH\_tasks\_G[SCH\_MAX\_TASKS]} với \texttt{SCH\_MAX\_TASKS = 20}.
+Bộ lập lịch lưu tối đa 20 tác vụ trong mảng tĩnh. Với bảy tác vụ lúc khởi động, nhóm có thể xác định trước dung lượng cần dùng mà không phải cấp phát động hay quản lý con trỏ liên kết. Đổi lại, việc chèn và xóa có thể phải dịch nhiều phần tử.
 
-Sao không dùng danh sách liên kết? Danh sách liên kết thường kéo theo \texttt{malloc()} và \texttt{free()}. Cấp phát động trên SRAM nhỏ của STM32F103RB dễ gây phân mảnh Heap và khó kiểm soát thời điểm lỗi. Mảng tĩnh luôn tốn đúng một lượng RAM cố định, truy cập tuần tự thân thiện bộ nhớ đệm và không bao giờ rò rỉ bộ nhớ. Mỗi phần tử \texttt{sTask} trong mảng không lưu tổng thời gian chờ từ hiện tại mà chỉ lưu số tick phải chờ \emph{sau} phần tử đứng liền trước.
-
-\begin{table}[H]
-    \centering
-    \caption{So sánh độ phức tạp giữa bộ lập lịch quét tuyến tính và hàng đợi trễ mảng tĩnh.}
-    \label{tab:sch-complexity}
-    \begin{tabular}{@{}lll@{}}
-        \toprule
-        Tiêu chí & Quét tuyến tính cũ & Hàng đợi trễ (\texttt{scheduler.c}) \\
-        \midrule
-        \texttt{SCH\_Update()} (trong ISR) & $O(N)$ & $O(1)$ \\
-        \texttt{SCH\_Add\_Task()} & $O(N)$ tìm chỗ trống & $O(N)$ chèn có thứ tự \\
-        \texttt{SCH\_Delete\_Task()} & $O(1)$ hoặc $O(N)$ & $O(N)$ dồn mảng, bù trễ \\
-        \texttt{SCH\_Dispatch\_Tasks()} & $O(N)$ quét cờ & $O(K)$ ($K$ là số tác vụ đến hạn) \\
-        Cấp phát bộ nhớ & Mảng tĩnh & Mảng tĩnh, không dùng \texttt{malloc()} \\
-        \bottomrule
-    \end{tabular}
+\begin{table}[H]\compacttable
+\caption{Chi phí quản lý hàng đợi trong trường hợp xấu nhất.}
+\begin{tabularx}{\linewidth}{@{}llY@{}}\toprule
+Hàm & Chi phí & Thao tác chính\\\midrule
+\texttt{SCH\_Init} & $O(N)$ & Xóa toàn bộ các ô của mảng.\\
+\texttt{SCH\_Add\_Task} & $O(N)$ & Tìm vị trí chèn rồi dịch phần phía sau.\\
+\texttt{SCH\_Delete\_Task} & $O(N)$ & Tìm ID, dồn mảng, bù độ trễ.\\
+\texttt{SCH\_Update} & $O(1)$ & Chỉ xét phần tử đầu trong ngắt TIM2.\\
+\texttt{SCH\_Dispatch\_Tasks} & $O(KN)$ & Lấy từng tác vụ ra và chèn lại nếu có chu kỳ.\\\bottomrule
+\end{tabularx}
 \end{table}
+Ở đây $N$ là sức chứa hàng đợi, $K$ là số tác vụ được điều phối trong một lượt. Chi phí chưa bao gồm thời gian thực thi thân các tác vụ.
 
-Toàn bộ phần việc trong ngắt được ép xuống đúng một phép kiểm tra. Hàm \texttt{SCH\_Update()} chỉ nhìn vào phần tử đầu mảng \texttt{SCH\_tasks\_G[0]}. Nếu \texttt{Delay > 0}, nó trừ đi một. Khi \texttt{Delay} chạm không, biến \texttt{RunMe} tăng lên để báo cho vòng lặp chính biết đã tới hạn chạy. Thời gian thực thi của hàm này giữ nguyên dù mảng có một hay hai mươi tác vụ.
+\subsubsection{Ví dụ chèn và xóa theo độ trễ tương đối}
+Tại cùng một thời điểm, A, B và C còn lần lượt 20, 50 và 100\,ms trước hạn chạy. Một tick dài 10\,ms. Chỉ A lưu số tick tính từ hiện tại. Mỗi phần tử sau đó lưu khoảng cách đến phần tử đứng trước.
 
-\begin{lstlisting}[language=C, caption={Hàm \texttt{SCH\_Update()} độ phức tạp O(1) chạy trong ngắt TIM2.}, label={lst:sch-update}]
+\begin{table}[H]\compacttable
+\caption{Chèn D vào mốc 40\,ms rồi xóa D trước khi có tick mới.}
+\begin{tabularx}{\linewidth}{@{}lYYY@{}}\toprule
+Thao tác & Thứ tự & Hạn chạy (tick) & Delay lưu (tick)\\\midrule
+Ban đầu & A, B, C & 2, 5, 10 & 2, 3, 5\\
+Thêm D & A, D, B, C & 2, 4, 5, 10 & 2, 2, 1, 5\\
+Xóa D & A, B, C & 2, 5, 10 & 2, 3, 5\\\bottomrule
+\end{tabularx}
+\end{table}
+D đứng sau A nên lưu $4-2=2$ tick. B giảm độ trễ từ 3 xuống 1 tick. Khi xóa D, B nhận lại 2 tick nên vẫn chạy ở tick thứ 5. Nếu hai tác vụ đến hạn đồng thời, tác vụ sau lưu độ trễ bằng 0.
+
+\clearpage\subsubsection{Khởi tạo và thêm tác vụ}
+Hàm khởi tạo xóa từng ô, đặt số tác vụ về 0 và cấp ID từ 1. ID bằng 0 biểu thị yêu cầu thêm thất bại. Mỗi thao tác sửa hàng đợi lưu và khôi phục PRIMASK để giữ nguyên trạng thái cho phép ngắt của bên gọi.
+
+\begin{lstlisting}[language=C,caption={Khởi tạo hàng đợi trong scheduler.c.}]
+void SCH_Init(void)
+{
+    uint32_t primask = sch_enter_critical();
+
+    for (uint32_t i = 0U; i < SCH_MAX_TASKS; i++)
+    {
+        sch_clear_slot(i);
+    }
+
+    g_task_count = 0U;
+    g_next_task_id = 1U;
+    Error_code_G = ERROR_NONE;
+
+    sch_exit_critical(primask);
+}
+\end{lstlisting}
+
+\texttt{SCH\_Add\_Task()} kiểm tra con trỏ hàm và sức chứa trước khi cấp ID. Hàm phụ \texttt{sch\_insert\_sorted()} trừ dần độ trễ, dịch các phần tử về sau một ô rồi ghi tác vụ mới. Điều kiện so sánh nghiêm ngặt giữ thứ tự của các tác vụ có cùng hạn.
+
+\begin{lstlisting}[language=C,caption={Trích phần cấp ID và gọi hàm chèn của SCH\_Add\_Task.}]
+uint32_t task_id = g_next_task_id++;
+if (g_next_task_id == NO_TASK_ID)
+{
+    g_next_task_id = 1U;
+}
+
+if (sch_insert_sorted(pFunc, DELAY, PERIOD, task_id) == 0U)
+{
+    Error_code_G = ERROR_SCH_TOO_MANY_TASKS;
+    sch_exit_critical(primask);
+    return NO_TASK_ID;
+}
+
+sch_exit_critical(primask);
+return task_id;
+\end{lstlisting}
+
+\clearpage\begin{lstlisting}[language=C,caption={Trích thuật toán tìm vị trí, chèn và điều chỉnh độ trễ.}]
+while (pos < g_task_count)
+{
+    if (delay < SCH_tasks_G[pos].Delay)
+    {
+        break;
+    }
+    delay -= SCH_tasks_G[pos].Delay;
+    pos++;
+}
+
+for (uint32_t i = g_task_count; i > pos; i--)
+{
+    SCH_tasks_G[i] = SCH_tasks_G[i - 1U];
+}
+
+SCH_tasks_G[pos].pTask = pFunc;
+SCH_tasks_G[pos].Delay = delay;
+SCH_tasks_G[pos].Period = period;
+SCH_tasks_G[pos].RunMe = 0U;
+SCH_tasks_G[pos].TaskID = task_id;
+
+if (pos < g_task_count)
+{
+    SCH_tasks_G[pos + 1U].Delay -= delay;
+}
+
+g_task_count++;
+return 1U;
+\end{lstlisting}
+
+Đoạn trích dùng \texttt{pos} làm vị trí chèn và \texttt{delay} làm số tick chưa phân bổ. Trong ví dụ thêm D, vòng lặp bỏ qua A, trừ 2 tick rồi dừng trước B vì $2<3$. Sau khi dịch B và C sang phải, hàm ghi D vào ô trống. Phép trừ tại vị trí \texttt{pos + 1} chỉ tác động đến B. C vẫn cách B đúng 5 tick.
+
+Nếu D cùng hạn với B, điều kiện so sánh không dừng ở B. Vòng lặp tiếp tục trừ độ trễ của B và chèn D phía sau với độ trễ bằng 0. Cách này duy trì thứ tự đăng ký cho các tác vụ cùng hạn trong hàng đợi.
+
+\clearpage\subsubsection{Xóa tác vụ và cập nhật trong ngắt}
+\texttt{SCH\_Delete\_Task()} tìm tác vụ theo ID. Nếu ID không hợp lệ hoặc không tồn tại, hàm trả về \texttt{ERROR\_SCH\_CANNOT\_DELETE\_TASK}. Khi tìm thấy, hàm giữ lại độ trễ của phần tử bị xóa và cộng vào phần tử kế tiếp, nếu có. Mã thành công là \texttt{ERROR\_NONE} (0).
+
+\begin{lstlisting}[language=C,caption={Trích phần dồn mảng và bù độ trễ khi đã tìm được vị trí pos.}]
+uint32_t removed_delay = SCH_tasks_G[pos].Delay;
+
+for (uint32_t i = pos; i + 1U < g_task_count; i++)
+{
+    SCH_tasks_G[i] = SCH_tasks_G[i + 1U];
+}
+
+g_task_count--;
+sch_clear_slot(g_task_count);
+
+if (pos < g_task_count)
+{
+    SCH_tasks_G[pos].Delay += removed_delay;
+}
+
+sch_exit_critical(primask);
+return ERROR_NONE;
+\end{lstlisting}
+
+TIM2 chỉ cập nhật phần tử đầu. Khi độ trễ về 0, bộ lập lịch tăng \texttt{RunMe}. Các khoảng cách phía sau không thay đổi theo thời gian, vì vậy số thao tác trong ngắt độc lập với số tác vụ.
+
+\begin{lstlisting}[language=C,caption={Cập nhật hàng đợi trong ngắt TIM2.}]
 void SCH_Update(void)
 {
     if (g_task_count > 0U && SCH_tasks_G[0].pTask != NULL)
@@ -85,27 +192,29 @@ void SCH_Update(void)
 }
 \end{lstlisting}
 
-Đổi lại, phần sắp xếp được đẩy ra khỏi ISR sang ngữ cảnh vòng lặp nền. Hàm \texttt{SCH\_Add\_Task()} gọi \texttt{sch\_insert\_sorted()} để trừ dần độ trễ của các phần tử đi trước, chèn tác vụ mới vào đúng vị trí rồi trừ phần trễ đó khỏi nút đứng ngay sau. Khi xóa bằng \texttt{SCH\_Delete\_Task()}, mã nguồn dồn mảng sang trái và cộng \texttt{removed\_delay} vào phần tử kế tiếp. Phép bù này giữ nguyên mốc thời gian của mọi tác vụ còn lại.
+\clearpage\subsubsection{Điều phối trong vòng lặp chính}
+Bộ điều phối lấy đầu hàng đợi ra khi tác vụ đã đến hạn. Tác vụ định kỳ được chèn lại với cùng ID trước khi gọi hàm thực thi. Tác vụ có \texttt{Period = 0} chạy một lần và không được chèn lại. Vòng lặp tiếp tục xử lý các phần tử có độ trễ bằng 0 kể cả khi \texttt{RunMe} của chúng chưa tăng.
 
-Ở vòng lặp chính, \texttt{SCH\_Dispatch\_Tasks()} dùng vòng lặp \texttt{while (1)} thay vì một nhánh \texttt{if}. Thiết kế đó xử lý trọn vẹn những tác vụ cùng đến hạn trong một tick, ví dụ \texttt{timerRun} và \texttt{button\_reading} đều khởi chạy tại tick 0. Nếu tác vụ là loại định kỳ (\texttt{Period > 0}), bộ điều phối chèn nó lại vào hàng đợi trước khi gọi hàm thực thi.
-
-Vùng găng được bảo vệ qua thanh ghi \texttt{PRIMASK} bằng bộ hàm nội tuyến CMSIS gồm \texttt{\_\_get\_PRIMASK()}, \texttt{\_\_disable\_irq()} và \texttt{\_\_set\_PRIMASK(primask)}. Cách lưu và khôi phục nguyên trạng thái cờ ngắt an toàn hơn gọi \texttt{\_\_enable\_irq()} mù quáng, vì nó không vô tình mở lại ngắt khi hàm đang được gọi từ một vùng đã khóa trước đó. Một nguyên tắc bắt buộc nằm ở cuối vòng lặp điều phối: khóa \texttt{PRIMASK} luôn được nhả \emph{trước} khi chạy \texttt{current.pTask()}. Giữ khóa trong lúc gọi tác vụ sẽ làm treo ngắt \texttt{TIM2} nếu có tác vụ I2C tốn nhiều mili-giây.
-
-\begin{lstlisting}[language=C, caption={Vòng lặp điều phối và nhả khóa \texttt{PRIMASK} trước khi gọi tác vụ.}, label={lst:sch-dispatch}]
+\begin{lstlisting}[language=C,caption={Điều phối tác vụ và khôi phục PRIMASK trước khi gọi hàm.}]
 void SCH_Dispatch_Tasks(void)
 {
     while (1)
     {
         uint32_t primask = sch_enter_critical();
+
         if (g_task_count == 0U ||
             (SCH_tasks_G[0].Delay > 0U && SCH_tasks_G[0].RunMe == 0U))
         {
             sch_exit_critical(primask);
             break;
         }
+
         sTask current = SCH_tasks_G[0];
+
         for (uint32_t i = 0U; i + 1U < g_task_count; i++)
+        {
             SCH_tasks_G[i] = SCH_tasks_G[i + 1U];
+        }
         g_task_count--;
         sch_clear_slot(g_task_count);
 
@@ -113,17 +222,23 @@ void SCH_Dispatch_Tasks(void)
         {
             if (sch_insert_sorted(current.pTask, current.Period,
                                   current.Period, current.TaskID) == 0U)
+            {
                 Error_code_G = ERROR_SCH_TOO_MANY_TASKS;
+            }
         }
+
         sch_exit_critical(primask);
 
         if (current.pTask != NULL)
+        {
             current.pTask();
+        }
     }
 }
 \end{lstlisting}
 
-\subsection{Phân bổ tác vụ và khởi động an toàn}
+Bộ điều phối khôi phục PRIMASK trước khi chạy tác vụ. Tác vụ chậm vẫn có thể làm trễ những tác vụ chờ phía sau.
+\clearpage\subsection{Phân bổ tác vụ và khởi động an toàn}
 \label{subsec:task-allocation}
 
 Thứ tự khởi tạo trong \texttt{main.c} ảnh hưởng trực tiếp tới độ ổn định lúc cấp nguồn. Chương trình luôn gọi \texttt{SCH\_Init()} và đăng ký đủ bảy tác vụ \emph{trước} khi bật ngắt bằng \texttt{HAL\_TIM\_Base\_Start\_IT(\&htim2)}. Khởi động \texttt{TIM2} sớm hơn có thể khiến ngắt đầu tiên chen vào lúc mảng tác vụ chưa xóa sạch. Trong hàm callback \texttt{HAL\_TIM\_PeriodElapsedCallback()}, hệ thống kiểm tra rõ \texttt{htim->Instance == TIM2} rồi mới gọi \texttt{SCH\_Update()} để không bị nhiễu nếu sau này bật thêm timer khác.
@@ -134,14 +249,14 @@ Mỗi tick của bộ lập lịch bằng \texttt{SCH\_TICK\_MS = 10} ms. Thay v
     \centering
     \caption{Phân bổ và dàn tải bảy tác vụ trong \texttt{main.c} (độ phân giải 1 tick = 10 ms).}
     \label{tab:task-allocation}
-    \begin{tabular}{@{}lccl@{}}
+    \compacttable\begin{tabular}{@{}lccl@{}}
         \toprule
         Tác vụ & Delay đầu & Chu kỳ & Nhiệm vụ \\
         \midrule
         \texttt{timerRun} & 0 tick & 10 ms & Cập nhật các bộ định thời mềm \\
         \texttt{button\_reading} & 0 tick & 10 ms & Quét, chống dội 4 nút và nhấn giữ \\
         \texttt{fsm\_run\_all} & 1 tick & 10 ms & Điều phối Auto, Manual hoặc Tuning \\
-        \texttt{dht20\_task} & 2 tick & 100 ms & Đọc cảm biến nhiệt ẩm không chặn \\
+        \texttt{dht20\_task} & 2 tick & 100 ms & Kích đo hoặc đọc mẫu DHT20 \\
         \texttt{lcd\_task} & 3 tick & 250 ms & Cập nhật LCD1602 theo từng dòng \\
         \texttt{heartbeat\_led\_task} & 5 tick & 500 ms & Đảo LED \texttt{LD2} báo hệ thống sống \\
         \texttt{startup\_oneshot\_task} & 200 tick & 0 (một lần) & Đảo \texttt{PC9} sau 2 s kiểm chứng one-shot \\
@@ -152,6 +267,7 @@ Mỗi tick của bộ lập lịch bằng \texttt{SCH\_TICK\_MS = 10} ms. Thay v
 \subsection{Module định thời mềm}
 \label{subsec:software-timer}
 
-Thay vì đếm tay số lần gọi trong từng tệp FSM, hệ thống gói toàn bộ logic trễ pha vào \texttt{software\_timer.c}. Module cấp phát sẵn \texttt{MAX\_TIMERS = 10} kênh độc lập với nhịp \texttt{TIMER\_TICK\_MS = 10} ms. Tầng ứng dụng sử dụng các định danh gồm \texttt{TIMER\_TRAFFIC} (thời lượng pha đèn), \texttt{TIMER\_BLINK} (nhịp nháy khi chỉnh thời gian), \texttt{TIMER\_SENSOR}, \texttt{TIMER\_LCD} và \texttt{TIMER\_BUTTON}.
 
-Hai mảng nội bộ \texttt{timer\_counter} và \texttt{timer\_flag} đều khai báo từ khóa \texttt{volatile}. Khai báo này ép trình biên dịch đọc trực tiếp từ SRAM mỗi lần kiểm tra, ngăn lỗi giữ bản sao cũ trong thanh ghi CPU. Hàm \texttt{setTimer(index, duration\_ms)} quy đổi mili-giây sang số tick, tự ép tối thiểu 1 tick nếu thời lượng dương nhưng nhỏ hơn 10 ms, đồng thời xóa cờ hết hạn cũ. Hàm \texttt{isTimerExpired()} tự động xóa cờ về 0 ngay khi phát hiện cờ bằng 1, tránh kích hoạt lặp hai lần cho cùng một sự kiện. Các tình huống hủy hẹn giờ hoặc đọc thời gian đếm ngược lên LCD được phục vụ lần lượt bởi \texttt{clearTimer()} và \texttt{getTimerRemainingMs()}, còn \texttt{timerRun()} đảm nhận giảm bộ đếm mỗi 10 ms.
+\texttt{software\_timer.c} dành sẵn 10 kênh. FSM dùng \texttt{TIMER\_TRAFFIC} để đếm thời gian pha và \texttt{TIMER\_BLINK} để đảo đèn khi chỉnh. Các tên \texttt{TIMER\_SENSOR}, \texttt{TIMER\_LCD} và \texttt{TIMER\_BUTTON} được khai báo dự phòng. Scheduler trực tiếp gọi ba tác vụ tương ứng.
+
+\texttt{setTimer()} chia số mili giây cho 10 theo phép chia nguyên và xóa cờ hết hạn. Khoảng dương dưới 10\,ms được nâng lên một tick. Mỗi lần chạy, \texttt{timerRun()} giảm các bộ đếm đang hoạt động. Khi bộ đếm về 0, cờ bật lên và được xóa ở lần đọc thành công đầu tiên của \texttt{isTimerExpired()}. Hàm \texttt{clearTimer()} xóa cả bộ đếm và cờ.

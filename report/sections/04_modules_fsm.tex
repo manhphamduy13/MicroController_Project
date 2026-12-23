@@ -4,10 +4,23 @@
 \subsection{Các module hỗ trợ ngoại vi}
 \label{subsec:support-modules}
 
-Nút bấm cơ khí luôn phát sinh nhiễu tiếp điểm trong vài mili-giây đầu. Module \texttt{button.c} lọc hiện tượng này bằng ba thanh ghi dịch mẫu (\texttt{s\_reg0}, \texttt{s\_reg1}, \texttt{s\_reg2}) quét ở chu kỳ 10 ms. Một trạng thái mới chỉ được công nhận khi ba mẫu liên tiếp trùng nhau, tương ứng khoảng ổn định 30 ms. Cực tính tích cực gom về duy nhất macro \texttt{BUTTON\_ACTIVE\_LEVEL} trong \texttt{button.h} (mặc định \texttt{GPIO\_PIN\_RESET} cho ngõ vào Pull-Up nội), đổi sang module active-high chỉ tốn đúng một dòng sửa. Nếu người dùng giữ nút từ 1000 ms trở lên, cờ nhấn giữ bật lên rồi tự phát lại mỗi 500 ms để tăng giá trị thời gian nhanh gọn. Cả \texttt{isButtonPressed()} lẫn \texttt{isButtonLongPressed()} đều tự xóa cờ ngay khi đọc. Cơ chế đọc xóa này chặn đứng lỗi một lần nhấn kéo theo hai lần chuyển trạng thái ở hai chu kỳ kế tiếp.
 
-Driver \texttt{traffic\_light.c} ánh xạ bốn trạng thái màu của mỗi tuyến đèn xuống cặp chân A/B thông qua bảng hằng \texttt{s\_signal\_table}. Các tổ hợp bit bám sát ký hiệu in lụa \texttt{AB-LED} trên bo mở rộng \texttt{ACLAB\_HCMUT}, được tóm tắt ở \Cref{tab:signal-table}. Chốt an toàn quan trọng nhất nằm ngay trong \texttt{traffic\_set\_both()}: nếu cả \texttt{r1} và \texttt{r2} cùng mang giá trị \texttt{TL\_GREEN}, hàm lập tức ép cả hai về \texttt{TL\_RED}. Rào chắn tầng thấp này ngăn kịch bản xung đột giao lộ ngay cả khi tầng FSM phát sinh sai sót.
+\begin{table}[H]\compacttable
+\caption{Giao diện các module dùng trong chương trình.}
+\begin{tabularx}{\linewidth}{@{}llY@{}}\toprule
+Module & Tệp nguồn & Hàm chính\\\midrule
+Nút & \texttt{button.c} & \texttt{button\_reading}, \texttt{isButtonPressed}, \texttt{isButtonLongPressed}\\
+Định thời & \texttt{software\_timer.c} & \texttt{setTimer}, \texttt{timerRun}, \texttt{isTimerExpired}, \texttt{clearTimer}\\
+Đèn & \texttt{traffic\_light.c} & \texttt{traffic\_set}, \texttt{traffic\_set\_both}\\
+Cảm biến & \texttt{dht20.c} & \texttt{dht20\_init}, \texttt{dht20\_task}\\
+Màn hình & \texttt{lcd.c} & \texttt{lcd\_init}, \texttt{lcd\_task}, \texttt{lcd\_set\_cursor}\\
+Cấu hình & \texttt{global.c} & \texttt{global\_init}, \texttt{global\_enforce\_timing}\\\bottomrule
+\end{tabularx}
+\end{table}
 
+\textbf{Nút nhấn.} Mỗi 10\,ms, driver lấy mẫu bốn đầu vào. Ba mẫu liên tiếp giống nhau mới xác nhận một thay đổi. Cạnh nhấn tạo cờ một lần. Sau 100 tick giữ ổn định, driver đặt cờ nhấn giữ, rồi lặp sau mỗi 50 tick. Các hàm đọc sự kiện tự xóa cờ đã đọc.
+
+\textbf{Đèn giao thông.} Mảng \texttt{s\_signal\_table} ánh xạ màu sang hai chân A và B. Nếu cả hai màu đích là Xanh, \texttt{traffic\_set\_both()} thay cặp màu đích bằng Đỏ/Đỏ trước khi ghi GPIO.
 \begin{table}[H]
     \centering
     \caption{Bảng tín hiệu 2 bit khớp module \texttt{ACLAB\_HCMUT} trong \texttt{traffic\_light.c}.}
@@ -24,15 +37,18 @@ Driver \texttt{traffic\_light.c} ánh xạ bốn trạng thái màu của mỗi 
     \end{tabular}
 \end{table}
 
-Cảm biến nhiệt ẩm DHT20 giao tiếp qua \texttt{I2C1} ở địa chỉ 7 bit \texttt{0x38} (tức \texttt{0x70} sau khi dịch trái theo quy ước STM32 HAL). Gọi \texttt{HAL\_Delay(80)} để chờ cảm biến đo sẽ làm đứng bộ lập lịch 8 tick. Vì vậy \texttt{dht20.c} dùng máy trạng thái hai bước không chặn gồm \texttt{DHT20\_STATE\_IDLE} và \texttt{DHT20\_STATE\_WAIT\_MEAS}, tuyệt đối không có \texttt{HAL\_Delay()}. Cứ mỗi 20 lần gọi ở chu kỳ 100 ms (2 s), module gửi lệnh kích đo \texttt{\{0xAC, 0x33, 0x00\}}, nghỉ đúng 1 tick (100 ms, dư hơn ngưỡng 80 ms của datasheet) rồi đọc 7 byte với timeout 20 ms. Dữ liệu chỉ được cập nhật vào \texttt{g\_temperature\_c} và \texttt{g\_humidity\_pct} khi bit bận bằng 0 (thử lại tối đa 3 lần nếu còn bận) và mã kiểm lỗi CRC-8 đa thức \texttt{0x31} (khởi tạo \texttt{0xFF}) khớp byte thứ bảy.
+\clearpage\textbf{Cảm biến DHT20.} Tác vụ có chu kỳ 100\,ms. Ở lần gọi đầu tiên sau khởi tạo, driver gửi lệnh \texttt{0xAC 0x33 0x00} đến địa chỉ 7 bit \texttt{0x38}. Lần gọi tiếp theo đọc 7 byte. Nếu cảm biến báo bận ba lần liên tiếp, driver đánh dấu dữ liệu lỗi và trở về trạng thái chờ.
 
-Màn hình LCD1602 nối qua IC mở rộng I2C PCF8574 hoạt động ở chế độ 4 bit. Module \texttt{lcd.c} cung cấp tiện ích \texttt{lcd\_scan\_i2c()} để quét dải địa chỉ \texttt{0x08}--\texttt{0x77}, đồng thời tự dò địa chỉ trong \texttt{lcd\_init()} với \texttt{0x21} (module OhStem) xếp đầu danh sách và bỏ qua \texttt{0x38} của DHT20. Các lệnh \texttt{HAL\_Delay()} chỉ xuất hiện trong hàm khởi tạo trước khi bộ lập lịch bắt đầu chạy. Tại chu kỳ làm tươi 250 ms, \texttt{lcd\_task()} luôn đệm khoảng trắng cho đủ 16 ký tự mỗi dòng rồi so sánh với hai bộ đệm \texttt{s\_prev\_line1} và \texttt{s\_prev\_line2}. Dòng nào thực sự đổi nội dung mới được gửi xuống I2C, triệt tiêu hoàn toàn hiện tượng nhấp nháy do lệnh xóa màn hình. Giá trị nhiệt độ và độ ẩm cũng được quy đổi bằng phép toán số nguyên (\texttt{temp\_x10}, \texttt{h\_int}) thay vì định dạng \texttt{\%f} của \texttt{snprintf()}, giúp firmware không phải kéo thêm hỗ trợ dấu phẩy động nặng nề của thư viện \texttt{newlib-nano}. Ở chế độ Tự động, hàm \texttt{format\_line1()} hiển thị một bộ đếm ngược Đỏ liền mạch cho tuyến 1: khi đang ở \texttt{AUTO\_RED\_GREEN}, màn hình in \texttt{AUTO R1 RED 05s..03s} (cộng thêm thời lượng đèn vàng \texttt{amber\_s}), sang \texttt{AUTO\_RED\_AMBER} tiếp nối ngay \texttt{AUTO R1 RED 02s..01s}, rồi chuyển sang \texttt{AUTO R1 GRE} và \texttt{AUTO R1 YEL}.
+Khi bit bận bằng 0, driver tính CRC-8 với đa thức \texttt{0x31}, giá trị đầu \texttt{0xFF} trên sáu byte đầu và so với byte cuối. Hai trường 20 bit $h$ và $t$ cho độ ẩm $100h/2^{20}$ (\%) và nhiệt độ $200t/2^{20}-50$ ($^\circ$C). Sau khi đọc xong, driver chờ 20 lần gọi đến lần kích đo kế tiếp. Khi cảm biến sẵn sàng ngay ở lần đọc đầu, hai lần kích đo cách nhau khoảng $21\times100=2100$\,ms. Việc chờ phép đo không dùng \texttt{HAL\_Delay()}. Mỗi lệnh truyền, nhận I2C vẫn đồng bộ với timeout 20\,ms.
 
+\textbf{Màn hình LCD.} Hàm \texttt{lcd\_init()} ưu tiên dò địa chỉ \texttt{0x21}. Sau khởi tạo, \texttt{lcd\_task()} định dạng hai dòng, đệm khoảng trắng đến đủ 16 ký tự và chỉ ghi lại dòng đã thay đổi. Khi thiếu mẫu hợp lệ, dòng dưới hiện \texttt{DHT20: NO RESP}. Sau thao tác lưu, thông báo \texttt{SAVED!} được ưu tiên trong sáu lần cập nhật, tương đương khoảng 1,5\,s.
+
+Với cấu hình mặc định, tuyến 1 đỏ trong hai pha. Khi tuyến 2 xanh, LCD cộng thêm 2\,s vàng vào số giây xanh còn lại để hiển thị 05, 04, 03. Khi tuyến 2 vàng, LCD hiển thị 02, 01. Nhờ đó thời gian đỏ của tuyến 1 giảm liên tục.
 \subsection{Thiết kế ba máy trạng thái}
 \label{subsec:fsm-design}
 
-Toàn bộ ba tệp \texttt{fsm\_automatic.c}, \texttt{fsm\_manual.c} và \texttt{fsm\_tuning.c} tuân thủ năm quy tắc cứng khi chuyển hóa sơ đồ sang mã C: mỗi mũi tên tương ứng đúng một nhánh \texttt{if}/\texttt{else if}; gán tường minh trạng thái đích cho \texttt{g\_status}; nạp lại toàn bộ bộ định thời của trạng thái đích (đồng thời hủy bộ định thời không dùng); xóa cả cờ nút đã xử lý lẫn cờ cũ sót lại; luôn có nhánh \texttt{default} đưa hệ thống quay về \texttt{AUTO\_RED\_GREEN}. Cả bốn nút bấm vật lý đều được khai thác với vai trò riêng cho vận hành và cài đặt, tóm tắt tại \Cref{tab:button-mapping}.
 
+Sau reset, \texttt{global\_init()} đặt \texttt{g\_status = SYS\_INIT}. Lần chạy FSM đầu tiên bật Đỏ/Xanh và nạp 3\,s cho pha Xanh. Mỗi lần chạy sau đó, \texttt{fsm\_run\_all()} chọn đúng một máy trạng thái theo \texttt{g\_status}. D7 đến D10 tương ứng với các ký hiệu \texttt{BTN\_0} đến \texttt{BTN\_3} trên sơ đồ.
 \begin{table}[H]
     \centering
     \caption{Chức năng bốn nút bấm xuyên suốt các chế độ vận hành và cài đặt.}
@@ -75,7 +91,7 @@ Từ cấp độ tổng thể, nhấn \texttt{BTN\_0} (\texttt{BTN\_MODE}) liên
 
         \draw[arr] (m4.south) -- (5.25, -1.25) -- node[lbl, pos=0.5] {\texttt{BTN\_0} (quay về \texttt{AUTO\_RED\_GREEN})} (-5.25, -1.25) -- (m1.south);
     \end{tikzpicture}
-    \caption{Sơ đồ máy trạng thái chuyển đổi vòng giữa bốn chế độ chính của hệ thống.}
+    \caption{Sơ đồ máy trạng thái chuyển đổi vòng giữa chế độ vận hành và ba màn hình chỉnh thời gian.}
     \label{fig:fsm-top-modes}
 \end{figure}
 
@@ -163,8 +179,8 @@ Trong Mode 1 Tự động (\Cref{fig:fsm-auto}), hàm \texttt{fsm\_automatic\_ru
     \label{fig:fsm-manual}
 \end{figure}
 
-Ba chế độ cài đặt trong \texttt{fsm\_tuning.c} gồm \texttt{MODE\_SET\_RED} (\Cref{fig:fsm-set-red}), \texttt{MODE\_SET\_AMBER} (\Cref{fig:fsm-set-amber}) và \texttt{MODE\_SET\_GREEN} (\Cref{fig:fsm-set-green}) dùng chung một mẫu hành vi nhất quán với một trạng thái duy nhất mỗi chế độ. Hệ thống nháy đèn ở chu kỳ \texttt{TUNING\_BLINK\_MS = 250} ms (tần số 2 Hz) để báo hiệu màu đang chỉnh. Bốn nhánh lặp nội tại tách biệt hoàn toàn từng sự kiện: \texttt{TIMER\_BLINK} đảo đèn, nhấn hoặc nhấn giữ \texttt{BTN\_1} giảm giá trị tạm (\texttt{-1 s}, quay vòng 1 xuống 99), \texttt{BTN\_2} tăng giá trị tạm (\texttt{+1 s}, quay vòng 99 về 1), còn \texttt{BTN\_3} gọi \texttt{apply\_saved\_timing()} để ràng buộc rồi lưu cấu hình và bật chữ \texttt{SAVED!} trên LCD trong 1,5 giây. Nếu bấm \texttt{BTN\_0} sang chế độ kế tiếp mà chưa nhấn \texttt{BTN\_3}, thay đổi tạm trong \texttt{g\_temp\_*\_s} bị hủy bỏ, giữ nguyên thời lượng đang chạy.
 
+Ba màn hình chỉnh thời gian dùng chung quy tắc. D8 giảm và D9 tăng giá trị tạm, quay vòng trong khoảng 1--99\,s. D10 gọi \texttt{global\_enforce\_timing()} với mã 0 cho Đỏ, 1 cho Vàng hoặc 2 cho Xanh, rồi ghi ba thời lượng vào RAM. D7 chuyển màn hình và bỏ thay đổi chưa lưu. Bộ đếm nháy đảo đèn mỗi 250\,ms, tạo chu kỳ sáng và tắt dài 500\,ms (2\,Hz).
 \begin{figure}[H]
     \centering
     \begin{tikzpicture}[
@@ -206,7 +222,7 @@ Ba chế độ cài đặt trong \texttt{fsm\_tuning.c} gồm \texttt{MODE\_SET\
         \node[slbl, anchor=south] at (-2.25, 2.02) {\texttt{TIMER\_BLINK} (250 ms)\\đảo \texttt{TL\_RED}/\texttt{TL\_OFF} (R1, R2)};
 
         \draw[arr] (0.45, 0.78) .. controls (0.45, 2.2) and (2.05, 2.2) .. (1.35, 0.78);
-        \node[slbl, anchor=south] at (2.25, 2.02) {\texttt{BTN\_3} (Lưu)\\\texttt{apply\_saved\_timing(RED)}\\bật \texttt{SAVED!}};
+        \node[slbl, anchor=south] at (2.25, 2.02) {\texttt{BTN\_3} (Lưu)\\\texttt{global\_enforce\_timing(0)}\\bật \texttt{SAVED!}};
 
         \draw[arr] (-1.35, -0.78) .. controls (-2.05, -2.2) and (-0.45, -2.2) .. (-0.45, -0.78);
         \node[slbl, anchor=north] at (-2.25, -2.02) {\texttt{BTN\_1} (nhấn / giữ)\\\texttt{g\_temp\_red\_s--} ($1 \to 99$)};
@@ -259,7 +275,7 @@ Ba chế độ cài đặt trong \texttt{fsm\_tuning.c} gồm \texttt{MODE\_SET\
         \node[slbl, anchor=south] at (-2.25, 2.02) {\texttt{TIMER\_BLINK} (250 ms)\\đảo \texttt{TL\_AMBER}/\texttt{TL\_OFF} (R1, R2)};
 
         \draw[arr] (0.45, 0.78) .. controls (0.45, 2.2) and (2.05, 2.2) .. (1.35, 0.78);
-        \node[slbl, anchor=south] at (2.25, 2.02) {\texttt{BTN\_3} (Lưu)\\\texttt{apply\_saved\_timing(AMBER)}\\bật \texttt{SAVED!}};
+        \node[slbl, anchor=south] at (2.25, 2.02) {\texttt{BTN\_3} (Lưu)\\\texttt{global\_enforce\_timing(1)}\\bật \texttt{SAVED!}};
 
         \draw[arr] (-1.35, -0.78) .. controls (-2.05, -2.2) and (-0.45, -2.2) .. (-0.45, -0.78);
         \node[slbl, anchor=north] at (-2.25, -2.02) {\texttt{BTN\_1} (nhấn / giữ)\\\texttt{g\_temp\_amber\_s--} ($1 \to 99$)};
@@ -312,7 +328,7 @@ Ba chế độ cài đặt trong \texttt{fsm\_tuning.c} gồm \texttt{MODE\_SET\
         \node[slbl, anchor=south] at (-2.25, 2.02) {\texttt{TIMER\_BLINK} (250 ms)\\đảo \texttt{TL\_GREEN} ở R1, R2=\texttt{TL\_OFF}};
 
         \draw[arr] (0.45, 0.78) .. controls (0.45, 2.2) and (2.05, 2.2) .. (1.35, 0.78);
-        \node[slbl, anchor=south] at (2.25, 2.02) {\texttt{BTN\_3} (Lưu)\\\texttt{apply\_saved\_timing(GREEN)}\\bật \texttt{SAVED!}};
+        \node[slbl, anchor=south] at (2.25, 2.02) {\texttt{BTN\_3} (Lưu)\\\texttt{global\_enforce\_timing(2)}\\bật \texttt{SAVED!}};
 
         \draw[arr] (-1.35, -0.78) .. controls (-2.05, -2.2) and (-0.45, -2.2) .. (-0.45, -0.78);
         \node[slbl, anchor=north] at (-2.25, -2.02) {\texttt{BTN\_1} (nhấn / giữ)\\\texttt{g\_temp\_green\_s--} ($1 \to 99$)};
@@ -323,14 +339,60 @@ Ba chế độ cài đặt trong \texttt{fsm\_tuning.c} gồm \texttt{MODE\_SET\
     \caption{Máy trạng thái chế độ cài đặt thời gian đèn Xanh (Mode 4 -- \texttt{SET\_GREEN}).}
     \label{fig:fsm-set-green}
 \end{figure}
-
 \subsection{Chuyển chế độ an toàn và ràng buộc thời gian}
 \label{subsec:safety-timing}
 
-Giao lộ không được phép nhảy pha đột ngột khi đổi chế độ. Hàm \texttt{enter\_manual\_state()} và \texttt{enter\_auto\_state()} luôn ánh xạ 1--1 giữa hai chế độ: đang ở \texttt{AUTO\_GREEN\_RED} mà bấm \texttt{BTN\_DEC\_TOGGLE} thì vào thẳng \texttt{MAN\_GREEN\_RED}, dừng \texttt{TIMER\_TRAFFIC} và xóa cờ cũ của \texttt{BTN\_INC\_NEXT}, \texttt{BTN\_SAVE}, \texttt{BTN\_MODE}. Chiều ngược lại cũng nạp lại đúng thời lượng tương ứng với pha đèn hiện có.
 
-Khi bước vào \texttt{MODE\_SET\_RED}, mã nguồn sao chép ba giá trị đang chạy sang các biến đệm \texttt{g\_temp\_*\_s}, xóa \texttt{TIMER\_TRAFFIC}, kích hoạt \texttt{TIMER\_BLINK} 250 ms rồi dọn sạch toàn bộ cờ nút bằng \texttt{button\_clear\_all()}. Một chi tiết tinh tế nằm tại \texttt{apply\_blink\_output()} khi người dùng chỉnh thời gian đèn Xanh (\texttt{MODE\_SET\_GREEN}). Nếu yêu cầu nháy cả hai tuyến đều sáng Xanh, lớp bảo vệ trong \texttt{traffic\_set\_both()} sẽ lập tức chặn và chuyển thành hai đèn Đỏ. Cách giải quyết dứt khoát là chỉ nháy \texttt{TL\_GREEN} trên \texttt{ROAD\_1} còn \texttt{ROAD\_2} giữ tắt (\texttt{TL\_OFF}), vừa tạo phản hồi thị giác 2 Hz đúng màu Xanh vừa giữ nguyên bất biến cấm hai đường cùng Xanh.
+Thứ tự hai màu trong bảng luôn là tuyến 1 rồi đến tuyến 2. Dòng trên LCD đổi ở lần cập nhật tiếp theo, thông thường trong vòng 250\,ms. Dòng dưới tiếp tục hiển thị thông tin môi trường, trừ khi báo lỗi hoặc báo lưu.
 
-Thời lượng ba màu đèn bị ràng buộc bởi phương trình $T_{\text{red}} = T_{\text{green}} + T_{\text{amber}}$. Hàm \texttt{global\_enforce\_timing(changed\_color)} trong \texttt{global.c} đảm nhận ép bất biến này sau mỗi thao tác chỉnh. Chỉnh Đỏ thì hệ thống giữ Vàng nếu đủ khoảng trống rồi tính lại Xanh (trường hợp Đỏ quá nhỏ thì ghim Xanh bằng 1 s và trừ phần còn lại cho Vàng). Chỉnh Vàng hoặc Xanh thì tính lại Đỏ, nếu tổng vượt ngưỡng \texttt{MAX\_TIME\_SEC = 99} thì thu hẹp màu còn lại cho vừa khít.
+\begin{table}[H]\compacttable
+\caption{Trạng thái ngay sau khi FSM xử lý một sự kiện chuyển chế độ.}
+\begin{tabularx}{\linewidth}{@{}lclYY@{}}\toprule
+Chuyển đổi & Nút & Hai tuyến & Bộ định thời & Dòng trên LCD\\\midrule
+Auto $\to$ Manual & D8 & Giữ màu & Dừng cả hai & MAN và cặp màu\\
+Manual $\to$ Auto & D8 & Giữ màu & Nạp đủ pha & AUTO và số giây\\
+Auto $\to$ chỉnh Đỏ & D7 & Đỏ/Đỏ & Nháy 250\,ms & SET RED\\
+Manual $\to$ chỉnh Đỏ & D7 & Đỏ/Đỏ & Nháy 250\,ms & SET RED\\
+Đỏ $\to$ Vàng & D7 & Vàng/Vàng & Nạp lại nháy & SET AMBER\\
+Vàng $\to$ Xanh & D7 & Xanh/Tắt & Nạp lại nháy & SET GREEN\\
+Xanh $\to$ Auto & D7 & Đỏ/Xanh & Nạp pha Xanh & AUTO R1 RED\\\bottomrule
+\end{tabularx}
+\end{table}
 
-Quá trình rà soát mã nguồn \texttt{fsm\_tuning.c} từng lộ ra một rủi ro thực tế: nếu gán thẳng giá trị tạm vào \texttt{g\_time\_*\_ms} mà bỏ sót hoặc gọi lệch thứ tự \texttt{global\_enforce\_timing()}, hai hướng giao thông sẽ lệch chu kỳ nhau ngay khi quay về chế độ Tự động. Hàm \texttt{apply\_saved\_timing(color\_id)} được tách riêng để khóa chặt trình tự thực thi: gọi \texttt{global\_enforce\_timing(color\_id)} trước, sau đó mới ghi đồng bộ cả ba biến \texttt{g\_time\_red\_ms}, \texttt{g\_time\_amber\_ms}, \texttt{g\_time\_green\_ms} và bật \texttt{g\_save\_notice\_flag = 1U}.
+\textbf{Auto sang Manual.} D8 giữ cặp màu, xóa hai timer và đưa biến đếm giây về 0. Ví dụ dưới đây trích nhánh chuyển từ \texttt{AUTO\_RED\_GREEN} trong \texttt{fsm\_automatic.c}. Hàm đọc D8 đã xóa cờ nhấn. Ba cờ còn lại được xóa để tránh đổi pha ngoài ý muốn.
+
+\begin{lstlisting}[language=C,caption={Chuyển sang Manual khi tuyến 1 đỏ và tuyến 2 xanh.}]
+else if (isButtonPressed(BTN_DEC_TOGGLE))
+{
+    g_status = MAN_RED_GREEN;
+    traffic_set_both(TL_RED, TL_GREEN);
+    clearTimer(TIMER_TRAFFIC);
+    clearTimer(TIMER_BLINK);
+    g_phase_remaining_s = 0U;
+    button_clear_flag(BTN_INC_NEXT);
+    button_clear_flag(BTN_SAVE);
+    button_clear_flag(BTN_MODE);
+}
+\end{lstlisting}
+
+\textbf{Manual sang Auto.} D8 giữ cặp màu và nạp đủ thời gian của pha hiện tại. Ví dụ, nếu dừng ở pha Đỏ/Xanh khi còn 1\,s xanh, quay lại Auto sẽ nạp lại 3\,s xanh theo mặc định. LCD hiện 5\,s đỏ vì còn cả 2\,s vàng. Trong Manual, chỉ D9 mới tiến sang pha kế tiếp.
+
+\textbf{Vào và thoát chế độ chỉnh.} D7 từ Auto hoặc Manual sao chép ba thời lượng sang biến tạm, xóa \texttt{TIMER\_TRAFFIC}, đặt số giây còn lại về 0 và xóa cờ nút. Hệ thống bật Đỏ/Đỏ rồi bắt đầu nháy. Ở màn hình chỉnh Xanh, tuyến 2 luôn tắt. D7 từ màn hình này xóa \texttt{TIMER\_BLINK}, xóa cờ nút và đưa hệ thống về Đỏ/Xanh với đủ thời gian Xanh.
+
+\clearpage\textbf{Lịch chạy và an toàn.} Không có thao tác thêm hay xóa task do chuyển chế độ. Tác vụ FSM vẫn chạy mỗi 10\,ms. Auto và Manual cùng đi qua pha Vàng trước khi đổi hướng ưu tiên. Kiểm tra trong driver bảo vệ cặp màu đích. Vì các chân được ghi lần lượt, kiểm tra này không bảo đảm tính đồng thời của bốn tín hiệu điện.
+
+\subsubsection{Ràng buộc khi lưu thời lượng}
+Khi nhấn D10, chương trình luôn duy trì $T_{\text{Đỏ}}=T_{\text{Xanh}}+T_{\text{Vàng}}$. Khi chỉnh Đỏ, chương trình giữ Vàng nếu còn ít nhất 1\,s cho Xanh. Nếu thiếu, Xanh được đặt bằng 1\,s và Vàng nhận phần còn lại. Khi chỉnh Xanh hoặc Vàng, chương trình ưu tiên màu đang chỉnh và giảm màu kia nếu tổng vượt 99\,s.
+
+\begin{table}[H]\compacttable
+\caption{Kết quả tính theo global.c, mỗi ví dụ bắt đầu từ cấu hình mặc định.}
+\begin{tabularx}{\linewidth}{@{}Yccc@{}}\toprule
+Giá trị tạm trước khi lưu & Đỏ (s) & Xanh (s) & Vàng (s)\\\midrule
+Mặc định & 5 & 3 & 2\\
+Đỏ bằng 8\,s & 8 & 6 & 2\\
+Đỏ bằng 1\,s & 2 & 1 & 1\\
+Xanh bằng 99\,s & 99 & 98 & 1\\
+Vàng bằng 99\,s & 99 & 1 & 98\\\bottomrule
+\end{tabularx}
+\end{table}
+Giá trị tạm có thể là 1--99\,s. Sau khi lưu, Đỏ nằm trong 2--99\,s, còn Xanh và Vàng nằm trong 1--98\,s. D10 lưu vào RAM. Reset đưa ba giá trị về mặc định.

@@ -1,5 +1,5 @@
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesClass{hcmut-report-vi}[2025/01/01 Clean class for pdfLaTeX]
+\ProvidesClass{hcmut-report-vi}[2025/01/01 CO3009 report class]
 
 % ==========================================
 % PASS OPTIONS -> article
@@ -37,10 +37,12 @@
     \RequirePackage{fontspec}
 \fi
 
-% Gán sẵn luật ngắt dòng sang tiếng Anh để tránh cảnh báo thiếu hyphenation tiếng Việt
-\@ifundefined{l@vietnamese}{\let\l@vietnamese\l@english}{}
-\RequirePackage[vietnamese]{babel}
 
+\AtBeginDocument{
+ \renewcommand{\figurename}{Hình}
+ \renewcommand{\tablename}{Bảng}
+ \renewcommand{\lstlistingname}{Đoạn mã}
+}
 % Gói listings và màu
 \RequirePackage{listings}
 \RequirePackage{xcolor}
@@ -79,15 +81,6 @@
 
 \newcommand{\@reportplace}{Hồ Chí Minh}
 \newcommand{\reportplace}[1]{\renewcommand{\@reportplace}{#1}}
-\newcommand{\@reporttime}{%
-    \ifcase\month 0/\or Tháng 1/\or Tháng 2/\or Tháng 3/\or Tháng 4/\or Tháng 5/\or Tháng 6/%
-    \or Tháng 7/\or Tháng 8/\or Tháng 9/\or Tháng 10/\or Tháng 11/\or Tháng 12/%
-    \fi\space\the\year
-}
-
-
-
-% ==========================================
 % LAYOUT SETUP
 % ==========================================
 \geometry{
@@ -114,7 +107,7 @@
 \AtBeginDocument{\counterwithin{equation}{section}}
 \AtBeginDocument{\counterwithin{table}{section}}
 \AtBeginDocument{\counterwithin{figure}{section}}
-\AtBeginDocument{\counterwithin{lstlisting}{section}}
+\AddToHook{begindocument/end}{\counterwithin{lstlisting}{section}}
 
 % ==========================================
 % HYPERREF SETUP
@@ -127,48 +120,9 @@
 }
 
 % ==========================================
-% LISTINGS SETUP (Sửa lỗi đảo chữ tiếng Việt)
-% ==========================================
-\lstset{
-basicstyle=\ttfamily\footnotesize,
-columns=fullflexible,
-breaklines=true,
-postbreak=\mbox{\textcolor{red}{$\hookrightarrow$}\space},
-keepspaces=true,
-showstringspaces=false,
-commentstyle=\color{green!50!black},
-keywordstyle=\color{blue},
-stringstyle=\color{red},
-% Dùng literate để SỬA LỖI ĐẢO CHỮ TIẾNG VIỆT (Hoạt động trên cả pdfLaTeX)
-literate=
-    {á}{{á}}1 {à}{{à}}1 {ả}{{ả}}1 {ã}{{ã}}1 {ạ}{{ạ}}1
-{ă}{{ă}}1 {ắ}{{ắ}}1 {ằ}{{ằ}}1 {ẳ}{{ẳ}}1 {ẵ}{{ẵ}}1 {ặ}{{ặ}}1
-{â}{{â}}1 {ấ}{{ấ}}1 {ầ}{{ầ}}1 {ẩ}{{ẩ}}1 {ẫ}{{ẫ}}1 {ậ}{{ậ}}1
-{Á}{{Á}}1 {À}{{À}}1 {Ả}{{Ả}}1 {Ã}{{Ã}}1 {Ạ}{{Ạ}}1
-{Ă}{{Ă}}1 {Ắ}{{Ắ}}1 {Ằ}{{Ằ}}1 {Ẳ}{{Ẳ}}1 {Ẵ}{{Ẵ}}1 {Ặ}{{Ặ}}1
-{Â}{{Â}}1 {Ấ}{{Ấ}}1 {Ầ}{{Ầ}}1 {Ẩ}{{Ẩ}}1 {Ẫ}{{Ẫ}}1 {Ậ}{{Ậ}}1
-{đ}{{đ}}1 {Đ}{{Đ}}1
-{é}{{é}}1 {è}{{è}}1 {ẻ}{{ẻ}}1 {ẽ}{{ẽ}}1 {ẹ}{{ẹ}}1
-{ê}{{ê}}1 {ế}{{ế}}1 {ề}{{ề}}1 {ể}{{ể}}1 {ễ}{{ễ}}1 {ệ}{{ệ}}1
-{É}{{É}}1 {È}{{È}}1 {Ẻ}{{Ẻ}}1 {Ẽ}{{Ẽ}}1 {Ẹ}{{Ẹ}}1
-{Ê}{{Ê}}1 {Ế}{{Ế}}1 {Ề}{{Ề}}1 {Ể}{{Ể}}1 {Ễ}{{Ễ}}1 {Ệ}{{Ệ}}1
-{í}{{í}}1 {ì}{{ì}}1 {ỉ}{{ỉ}}1 {ĩ}{{ĩ}}1 {ị}{{ị}}1
-{Í}{{Í}}1 {Ì}{{Ì}}1 {Ỉ}{{Ỉ}}1 {Ĩ}{{Ĩ}}1 {Ị}{{Ị}}1
-{ó}{{ó}}1 {ò}{{ò}}1 {ỏ}{{ỏ}}1 {õ}{{õ}}1 {ọ}{{ọ}}1
-{ô}{{ô}}1 {ố}{{ố}}1 {ồ}{{ồ}}1 {ổ}{{ổ}}1 {ỗ}{{ỗ}}1 {ộ}{{ộ}}1
-{ơ}{{ơ}}1 {ớ}{{ớ}}1 {ờ}{{ờ}}1 {ở}{{ở}}1 {ỡ}{{ỡ}}1 {ợ}{{ợ}}1
-{Ó}{{Ó}}1 {Ò}{{Ò}}1 {Ỏ}{{Ỏ}}1 {Õ}{{Õ}}1 {Ọ}{{Ọ}}1
-{Ô}{{Ô}}1 {Ố}{{Ố}}1 {Ồ}{{Ồ}}1 {Ổ}{{Ổ}}1 {Ỗ}{{ỗ}}1 {Ộ}{{Ộ}}1
-{Ơ}{{Ơ}}1 {Ớ}{{Ớ}}1 {Ờ}{{Ờ}}1 {Ở}{{Ở}}1 {Ỡ}{{Ỡ}}1 {Ợ}{{Ợ}}1
-{ú}{{ú}}1 {ù}{{ù}}1 {ủ}{{ủ}}1 {ũ}{{ũ}}1 {ụ}{{ụ}}1
-{ư}{{ư}}1 {ứ}{{ứ}}1 {ừ}{{ừ}}1 {ử}{{ử}}1 {ữ}{{ữ}}1 {ự}{{ự}}1
-{Ú}{{Ú}}1 {Ù}{{Ù}}1 {Ủ}{{Ủ}}1 {Ũ}{{Ũ}}1 {Ụ}{{Ụ}}1
-{Ư}{{Ư}}1 {Ứ}{{Ứ}}1 {Ừ}{{Ừ}}1 {Ử}{{Ử}}1 {Ữ}{{Ữ}}1 {Ự}{{Ự}}1
-{ý}{{ý}}1 {ỳ}{{ỳ}}1 {ỷ}{{ỷ}}1 {ỹ}{{ỹ}}1 {ỵ}{{ỵ}}1
-{Ý}{{Ý}}1 {Ỳ}{{Ỳ}}1 {Ỷ}{{Ỷ}}1 {Ỹ}{{Ỹ}}1 {Ỵ}{{Ỵ}}1
-}
 
-% ==========================================
+\lstset{basicstyle=\ttfamily\footnotesize,columns=fullflexible,breaklines=true,
+showstringspaces=false,keepspaces=true}
 % HEADER & FOOTER (Hỗ trợ Twoside/Oneside)
 % =Sửa lỗi lặp code=
 % ==========================================
@@ -239,12 +193,16 @@ literate=
 
         \vfill
         \mdseries
-        \begin{tabular}{rll}
-            GVHD:                & \@advisor \\
-            Sinh viên thực hiện: & \@stuname
-        \end{tabular}
+        \begin{tabular}{rl}
+            \textbf{GVHD} & \@advisor \\
+            \textbf{Lớp} & \coursegroup \\
+            \textbf{Học kỳ} & 261 -- Năm học 2026--2027
+        \end{tabular}\par\medskip
+        \@stuname\par\medskip
+        \textbf{GitHub}\quad\small\projectrepo\par
         \vfill
-        \MakeUppercase{\@reportplace, \@reporttime}
+        \normalsize
+        \MakeUppercase{\@reportplace, tháng 12 năm 2026}
     \end{center}
     \clearpage
     \hypersetup{pageanchor=true}
@@ -256,25 +214,7 @@ literate=
 % ==========================================
 \makeatletter
 
-% 1. Đặt tên tiếng Việt (Dùng AtBeginDocument để ghi đè Babel)
-% Bật lên khi dùng tiếng việt
-\AtBeginDocument{
-    \renewcommand{\listfigurename}{Danh sách hình vẽ}
-    \renewcommand{\listtablename}{Danh sách bảng}
-    \renewcommand{\lstlistlistingname}{Danh sách đoạn mã}
-    \renewcommand{\contentsname}{Mục lục}
-}
-
-
-% 2. Định nghĩa lại lệnh in danh sách để:
-%    - Tự động thêm vào Mục lục (TOC)
-%    - Ngắt trang
-% ==========================================
-% LIST COMMANDS (SỬA LỖI TOC/BABEL)
-% ==========================================
-\makeatletter
-
-% 1. Đặt tên tiếng Việt (Dùng AtBeginDocument để ghi đè Babel)
+% Tên danh sách tiếng Việt
 \AtBeginDocument{
     \renewcommand{\listfigurename}{Danh sách hình vẽ}
     \renewcommand{\listtablename}{Danh sách bảng}

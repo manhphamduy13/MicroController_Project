@@ -11,7 +11,7 @@ Bảng~\ref{tab:pin-mapping} liệt kê đầy đủ các chân tín hiệu dùn
 \centering
 \caption{Bảng ánh xạ chân giữa Grove Shield (Arduino) và STM32F103RB}
 \label{tab:pin-mapping}
-\small
+\compacttable
 \begin{tabular}{@{}lllll@{}}
 \toprule
 \textbf{Khe / Chân} & \textbf{STM32} & \textbf{Chế độ cấu hình} & \textbf{Nhãn} & \textbf{Chức năng} \\
@@ -47,8 +47,8 @@ Ba nhóm ngoại vi cắm rời có thứ tự chân trên mặt PCB không hoà
 \centering
 \caption{Thông số và thứ tự chân trên các module thực tế}
 \label{tab:modules-hw}
-\small
-\begin{tabular}{@{}lll@{}}
+\compacttable
+\begin{tabularx}{\linewidth}{@{}llY@{}}
 \toprule
 \textbf{Module} & \textbf{Thứ tự chân (trái $\rightarrow$ phải)} & \textbf{Ghi chú thực tế} \\
 \midrule
@@ -57,16 +57,16 @@ OhStem I2C LCD & \texttt{GND \textbar{} VCC \textbar{} SDA \textbar{} SCL} & Đ�
 Cảm biến DHT20 & \texttt{GND \textbar{} VCC \textbar{} SDA \textbar{} SCL} & Địa chỉ 7-bit cố định \texttt{0x38} (HAL \texttt{0x70}) \\
 Module 2 nút (\texttt{Fn}/\texttt{Ctrl}) & \texttt{SW1 \textbar{} SW2 \textbar{} Vcc \textbar{} GND} & Thứ tự ngược chiều với đèn và LCD \\
 \bottomrule
-\end{tabular}
+\end{tabularx}
 \end{table}
 
 Cần đặc biệt cẩn trọng nếu nối dây rời bằng breadboard. Thứ tự \texttt{SW1 \textbar{} SW2 \textbar{} Vcc \textbar{} GND} của module nút nhấn đi ngược hẳn với cụm đèn và LCD; cắm nhầm chiều dây nguồn sẽ làm sụt áp hoặc hỏng mạch. Với màn hình OhStem, mặt sau mạch tích hợp sẵn biến trở xanh \texttt{CONTRAST} để chỉnh độ đậm chữ khi LCD bật đèn nền nhưng chỉ thấy ô vuông mờ.
 
 Hai khe đỏ trên shield thực chất được nối song song chung bus \texttt{I2C1}. Cả DHT20 (\texttt{0x38}) lẫn LCD (\texttt{0x21}) đều cắm vào khe đỏ nào cũng hoạt động như nhau.
 
-\subsection{Cấu hình STM32CubeMX và nguồn xung clock}
+\clearpage\subsection{Cấu hình STM32CubeMX và nguồn xung clock}
 
-Khi tạo dự án trong STM32CubeIDE, bước đầu tiên là chọn đúng board \texttt{NUCLEO-F103RB} thay vì chỉ chọn dòng chip trần \texttt{STM32F103C6} hay \texttt{C8}. Ngay sau đó, mục \texttt{SYS $\rightarrow$ Debug} bắt buộc phải đặt thành \textbf{\texttt{Serial Wire}}. Nếu lỡ để \texttt{No Debug}, chip sẽ khóa giao tiếp SWD ngay sau lần nạp đầu tiên và không thể nạp lại bình thường.
+Khi tạo dự án trong STM32CubeIDE, bước đầu tiên là chọn đúng board \texttt{NUCLEO-F103RB} thay vì chỉ chọn dòng chip trần \texttt{STM32F103C6} hay \texttt{C8}. Ngay sau đó, mục \texttt{SYS $\rightarrow$ Debug} bắt buộc phải đặt thành \textbf{\texttt{Serial Wire}}. Cấu hình này giữ PA13 và PA14 cho ST-LINK để có thể nạp lại và gỡ lỗi qua SWD.
 
 Thiết lập \texttt{Serial Wire} sinh ra lệnh \texttt{\_\_HAL\_AFIO\_REMAP\_SWJ\_NOJTAG()} trong hàm \texttt{HAL\_MspInit()}. Lệnh này tắt khối JTAG-DP cũ nhưng giữ nguyên SW-DP trên \texttt{PA13}/\texttt{PA14}. Nhờ vậy hai chân \texttt{PB3} và \texttt{PB4} được giải phóng khỏi chức năng JTAG để dùng làm ngõ ra điều khiển \texttt{TL1\_A} và \texttt{TL2\_A}.
 
@@ -78,6 +78,46 @@ Bộ đếm \texttt{TIM2} đảm nhận vai trò tạo nhịp ngắt (heartbeat 
 T_{\text{tick}} = \frac{(\text{PSC} + 1) \times (\text{ARR} + 1)}{f_{\text{TIM}}} = \frac{(7999 + 1) \times (9 + 1)}{8\,000\,000} = 0{,}01\,\text{s} = 10\,\text{ms}.
 \end{equation}
 
-Một điểm khác biệt quan trọng nằm ở hàm \texttt{SystemClock\_Config()} so với tệp \texttt{traffic\_light.ioc} mặc định của CubeMX. Bản sinh tự động trên kit Nucleo chính hãng cấu hình \texttt{RCC\_HSE\_BYPASS} để lấy xung ngoài từ mạch ST-Link tích hợp. Thử nghiệm thực tế trên board XNUCLEO-F103RB (LOTUS VN) cho thấy nguồn xung này không tồn tại, khiến firmware treo ngay lúc khởi động.
 
-Giải pháp dứt điểm là chuyển nguồn clock hệ thống sang bộ dao động nội \textbf{\texttt{HSI 8\,MHz}} (tắt PLL, \texttt{FLASH\_LATENCY\_0}). Các hệ số chia \texttt{AHB = /1}, \texttt{APB1 = /2} và \texttt{APB2 = /1} giữ cho $\text{SYSCLK} = \text{HCLK} = \text{APB2} = 8\,\text{MHz}$ và $\text{APB1} = 4\,\text{MHz}$. Riêng clock của \texttt{TIM2} trên bus APB1 vẫn tự nhân đôi về đúng $8\,\text{MHz}$, bảo toàn tuyệt đối chu kỳ ngắt $10\,\text{ms}$ mà không phụ thuộc linh kiện thạch anh ngoài.
+Trong tệp \texttt{traffic\_light.ioc}, nguồn PLL lấy từ HSE và SYSCLK chọn PLL. Trên kit thử nghiệm, nhóm đã sửa \texttt{SystemClock\_Config()} trong \texttt{main.c} để chọn trực tiếp HSI 8\,MHz. AHB và APB2 chia 1, APB1 chia 2. Clock của TIM2 bằng hai lần clock APB1, tức 8\,MHz. Khi build lại cần giữ nguyên cấu hình trong mã C.
+
+\clearpage\clearpage\subsection{Cấu hình GPIO và ánh xạ ngoại vi}
+Trong \texttt{MX\_GPIO\_Init()}, PB10, PB3, PB4 và PB5 là bốn đầu ra điều khiển đèn. PC7, PA8, PA9 và PB6 là đầu vào kéo lên. Khi nhấn, tín hiệu xuống mức thấp. Các đoạn trích dưới đây chỉ giữ phần cấu hình liên quan.
+
+\begin{lstlisting}[language=C,caption={Các nhóm chân đèn và nút trong main.c.}]
+GPIO_InitStruct.Pin = GPIO_PIN_10|GPIO_PIN_3|GPIO_PIN_4|GPIO_PIN_5;
+GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+GPIO_InitStruct.Pull = GPIO_NOPULL;
+GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+/*Configure GPIO pin : PC7 */
+GPIO_InitStruct.Pin = GPIO_PIN_7;
+GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+GPIO_InitStruct.Pull = GPIO_PULLUP;
+HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+
+GPIO_InitStruct.Pin = GPIO_PIN_8|GPIO_PIN_9;
+GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+GPIO_InitStruct.Pull = GPIO_PULLUP;
+HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+/*Configure GPIO pin : PB6 */
+GPIO_InitStruct.Pin = GPIO_PIN_6;
+GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+GPIO_InitStruct.Pull = GPIO_PULLUP;
+HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+\end{lstlisting}
+
+Trong \texttt{stm32f1xx\_hal\_msp.c}, hàm khởi tạo hệ thống giải phóng PB3 và PB4. Hàm khởi tạo I2C1 chuyển SCL và SDA sang PB8 và PB9, nhờ đó PB6 vẫn dùng được cho nút lưu.
+
+\begin{lstlisting}[language=C,caption={Ánh xạ SWJ và I2C1 trong hai hàm khởi tạo MSP.}]
+__HAL_AFIO_REMAP_SWJ_NOJTAG();
+
+GPIO_InitStruct.Pin = GPIO_PIN_8|GPIO_PIN_9;
+GPIO_InitStruct.Mode = GPIO_MODE_AF_OD;
+GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+__HAL_AFIO_REMAP_I2C1_ENABLE();
+\end{lstlisting}

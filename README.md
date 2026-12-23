@@ -1,110 +1,94 @@
-# CO3009 – Two-Road Traffic Light System
+# CO3009 – Hệ thống đèn giao thông hai tuyến đường
 
-Hệ thống đèn giao thông cho giao lộ hai tuyến đường, triển khai trên board **XNUCLEO-F103RB (STM32F103RB)**.
+**TN01 · Học kỳ 261 · GVHD TS. Lê Trọng Nhân**
 
-## 1. Concept
+[Đọc báo cáo PDF](report/report.pdf) · [Đấu nối phần cứng](WIRING_GUIDE.md) · [Chuyển trạng thái](fsm.md) · [Biên dịch báo cáo](report/README.md)
 
-Hệ thống có ba chế độ hoạt động:
+## 1. Tổng quan
 
-- **Automatic:** Hai tuyến đường luân phiên Red–Green–Amber theo thời gian cấu hình; không cho phép hai đường cùng Green.
-- **Manual:** Người dùng thay đổi trạng thái đèn bằng push buttons.
-- **Tuning:** Người dùng điều chỉnh thời gian Red, Green, Amber bằng buttons; giá trị được hiển thị trên LCD.
+Firmware cho XNUCLEO-F103RB (STM32F103RB). TIM2 tạo tick 10 ms. Bộ lập lịch hợp tác dùng hàng đợi trễ tương đối, với SCH_Update() chạy trong ngắt có độ phức tạp O(1). Hệ thống điều khiển hai tuyến tại một giao lộ, đọc DHT20 và hiển thị trên LCD1602.
 
-Ngoài ra, hệ thống đọc nhiệt độ và độ ẩm từ cảm biến **DHT20** và hiển thị thông tin trên LCD.
+<img src="report/graphics/vxl/demo_auto_r1_red.jpg" width="480" alt="Kit XNUCLEO-F103RB đang chạy chế độ tự động">
 
-## 2. Software Architecture
+## 2. Thành viên
 
-Thiết kế theo hướng phân tầng, triển khai từ dưới lên:
+| Họ tên | MSSV | Phụ trách chính | Đóng góp |
+|---|---|---|---|
+| Phạm Duy Mạnh | 2414109 | Scheduler, ba FSM, driver đèn và nút, kiểm tra chuyển pha | 50% |
+| Đoàn Hiếu Minh | 2412036 | Phần cứng, DHT20, LCD, xử lý sự cố, kiểm thử và báo cáo | 50% |
 
-```text
-Application Layer
-├── fsm_automatic
-├── fsm_manual
-└── fsm_tuning
-        │
-Supporting Modules
-├── button          ├── traffic_light
-├── software_timer  ├── dht20
-└── lcd
-        │
-Scheduler Layer
-└── O(1) Scheduler
-        │
-Hardware Layer
-└── STM32 HAL / GPIO / I2C / TIM2
+## 3. Chức năng
+
+- **Auto** chạy bốn pha. Mỗi tuyến có 3 s xanh, 2 s vàng và 5 s đỏ theo mặc định.
+- **Manual** giữ pha hiện tại đến khi người dùng nhấn nút đổi pha hoặc đổi chế độ.
+- **Tuning** cho phép chỉnh từng màu và kiểm tra thời lượng khi lưu.
+
+## 4. Kết nối phần cứng
+
+| Cổng | Chân MCU | Chức năng |
+|---|---|---|
+| D3, D4 | PB3, PB5 | A, B của tuyến 1 |
+| D5, D6 | PB4, PB10 | A, B của tuyến 2 |
+| D7 | PA8 | Từ Auto hoặc Manual vào chỉnh Đỏ → Vàng → Xanh → Auto |
+| D8 | PA9 | Auto ↔ Manual, hoặc giảm 1 giây khi chỉnh |
+| D9 | PC7 | Sang pha tiếp theo trong Manual, hoặc tăng 1 giây khi chỉnh |
+| D10 | PB6 | Lưu cấu hình hiện tại vào RAM khi chỉnh |
+| I2C1 | PB8, PB9 | SCL, SDA cho DHT20 (0x38) và LCD1602 (0x21 trên kit thử nghiệm) |
+
+Hai bit A/B của mỗi cụm đèn có bốn giá trị.
+
+| A/B | 00 | 01 | 10 | 11 |
+|---|---|---|---|---|
+| Màu | Tắt | Vàng | Xanh | Đỏ |
+
+## 5. Kiến trúc phần mềm
+
+TIM2 gọi `SCH_Update()` trong ngắt. Vòng lặp chính gọi `SCH_Dispatch_Tasks()`. Hàm `fsm_run_all()` chọn một FSM dựa trên `g_status`. Các FSM điều khiển đèn và đọc sự kiện qua module hỗ trợ. DHT20 tách bước gửi lệnh và đọc kết quả, còn từng giao dịch I2C vẫn đồng bộ.
+
+## 6. Lịch tác vụ
+
+| Tác vụ | Trễ đầu | Chu kỳ |
+|---|---:|---:|
+| `timerRun` | 0 ms | 10 ms |
+| `button_reading` | 0 ms | 10 ms |
+| `fsm_run_all` | 10 ms | 10 ms |
+| `dht20_task` | 20 ms | 100 ms |
+| `lcd_task` | 30 ms | 250 ms |
+| `heartbeat_led_task` | 50 ms | 500 ms |
+| `startup_oneshot_task` | 2000 ms | Một lần |
+
+## 7. Build và nạp
+
+Nếu dùng Git, tài khoản cần quyền đọc repository riêng tư.
+
+```bash
+git clone https://github.com/manhphamduy13/MicroController_Project.git
 ```
 
-- **Hardware Layer:** Truy cập GPIO, I2C và timer thông qua STM32 HAL.
-- **Scheduler Layer:** Quản lý và thực thi các task. `SCH_Update()` được gọi trong ngắt TIM2 mỗi 10 ms và phải có độ phức tạp O(1); hỗ trợ periodic task và one-shot task.
-- **Supporting Modules:** Đóng gói thao tác button, đèn giao thông, software timer, DHT20 và LCD.
-- **Application Layer:** Ba state machine xử lý Automatic, Manual và Tuning. FSM không gọi trực tiếp hàm HAL mà sử dụng API của supporting modules.
+1. Mở STM32CubeIDE, chọn **File → Import → General → Existing Projects into Workspace**. Chọn trực tiếp thư mục **traffic_light/** chứa cả .project và .cproject, chọn project traffic_light rồi Finish.
+2. **Build trực tiếp từ mã C có sẵn. Không chọn Generate Code từ traffic_light.ioc.** Cấu hình clock trong .ioc dùng HSE/PLL. Bản đã chạy trên kit chọn HSI 8 MHz trong SystemClock_Config() của Core/Src/main.c. Sinh lại mã có thể ghi đè cấu hình này.
+3. Chọn cấu hình **Debug**, sau đó **Project → Clean** và **Build Project**. Tệp cần nạp là `traffic_light/Debug/traffic_light.elf`.
+4. Nối máy tính với cổng ST-LINK của kit bằng cáp USB dữ liệu. Mở STM32CubeProgrammer, chọn ST-LINK, giao tiếp SWD, bấm **Connect** và kiểm tra đúng STM32F103RB.
+5. Trong **Erasing & Programming**, mở tệp .elf vừa build, chọn **Verify programming** và **Run after programming**, bấm **Start Programming**. Sau khi xác minh thành công, chọn **Disconnect**.
+6. Reset và kiểm tra. Tuyến 1 đỏ, tuyến 2 xanh. LD2 đảo mỗi 500 ms. PC9 đảo một lần sau 200 tick kể từ khi chạy bộ lập lịch. Dòng dưới LCD hiển thị nhiệt độ và độ ẩm khi có mẫu hợp lệ.
 
-## 3. Recommended Workflow
+## 8. Vận hành
 
-Giữ nguyên thứ tự triển khai được hướng dẫn trong project:
+- Pha mặc định theo thứ tự tuyến 1 / tuyến 2 lần lượt là Đỏ/Xanh 3 s, Đỏ/Vàng 2 s, Xanh/Đỏ 3 s, Vàng/Đỏ 2 s.
+- D8 giữ nguyên cặp màu khi đổi Auto ↔ Manual. Khi quay lại Auto, pha hiện tại chạy lại đủ thời lượng.
+- Trong chế độ chỉnh, giữ D8 hoặc D9 từ 1 s để lặp mỗi 0,5 s. Nhấn D10 trước khi chuyển màu bằng D7. LCD báo SAVED! khi lưu. D7 bỏ phần chỉnh chưa lưu.
+- Khi lưu, Đỏ = Xanh + Vàng. Đỏ từ 2 đến 99 s, mỗi màu còn lại từ 1 đến 98 s. Ví dụ với Vàng 2 s, đặt Đỏ 6 s thì Xanh thành 4 s. Reset trả về mặc định.
+- Khi chỉnh Xanh, chỉ tuyến 1 nháy, tuyến 2 tắt. Khi chỉnh Đỏ hoặc Vàng, cả hai tuyến cùng nháy màu đang chỉnh.
 
-1. **Group & Repository:** Tạo GitHub repository, thống nhất cấu trúc và quy ước code.
-2. **Hardware & IDE:** Tạo project STM32CubeIDE, cấu hình GPIO, I2C1 và TIM2.
-3. **Hardware Testing:** Kiểm tra LED, tổ hợp tín hiệu đèn, buttons và I2C devices.
-4. **O(1) Scheduler:** Cài đặt và kiểm thử scheduler, bao gồm task định kỳ và one-shot.
-5. **Supporting Modules:** Hoàn thiện software timer, button, traffic light, DHT20 và LCD; kiểm thử từng module trên scheduler.
-6. **State Machines:** Thiết kế và triển khai ba FSM cùng logic chuyển đổi mode.
-7. **System Testing & Submission:** Kiểm thử tích hợp, hoàn thiện report, README và chuẩn bị demo.
+**Thử nhanh** — Reset, nhấn D7, nhấn D9 ba lần, nhấn D10 và quan sát SAVED! Nhấn D7 ba lần nữa để về Auto. Thời gian Đỏ, Xanh và Vàng lần lượt là 8, 6 và 2 giây. Nếu không lưu bằng D10, D7 bỏ giá trị tạm.
 
-## 4. Task Assignment
+## 9. Cấu trúc
 
-### Mạnh – System & Scheduler
+- `traffic_light/Core/Inc` và `traffic_light/Core/Src` chứa khai báo và mã C. Xem main.c để biết danh sách tác vụ, global.h để tra chân và global.c để kiểm tra thời lượng.
+- scheduler.c quản lý tác vụ định kỳ và one-shot. SCH_Delete_Task trả ERROR_NONE (0) khi xóa thành công, khác quy ước boolean của mã mẫu.
+- fsm_automatic.c, fsm_manual.c, fsm_tuning.c xử lý ba chế độ. button.c, software_timer.c, traffic_light.c, dht20.c và lcd.c cung cấp các module hỗ trợ.
+- `traffic_light/Drivers` chứa HAL và CMSIS. `report/` chứa báo cáo.
 
-- Tạo repository, quản lý cấu trúc project và tích hợp hệ thống.
-- Tạo project STM32CubeIDE; cấu hình clock, TIM2 và các thiết lập nền tảng.
-- Phụ trách `scheduler.c/.h`, `software_timer.c/.h` và `fsm_manual.c/.h`.
-- Tích hợp task trong `main.c`, phối hợp quản lý `global.h/.c`.
-- Phụ trách phần report về kiến trúc, scheduler và software timer; cập nhật README và tag phiên bản nộp bài.
+## 10. Tài liệu
 
-### Hưng – GPIO & Traffic Light
-
-- Tra cứu pin mapping và kiểm thử GPIO, traffic lights, buttons.
-- Phụ trách `button.c/.h`, `traffic_light.c/.h` và `fsm_automatic.c/.h`.
-- Kiểm thử debounce, thao tác buttons, chu kỳ đèn và điều kiện hai tuyến đường không cùng Green.
-- Phụ trách phần report về hardware, button, traffic light và Automatic mode.
-
-### Minh – Sensor & User Interface
-
-- Kiểm tra kết nối I2C, scan và xác định địa chỉ thiết bị.
-- Phụ trách `dht20.c/.h`, `lcd.c/.h` và `fsm_tuning.c/.h`.
-- Kiểm thử đọc nhiệt độ/độ ẩm, hiển thị LCD và điều chỉnh thời gian hợp lệ.
-- Phụ trách phần report về DHT20, LCD và Tuning mode.
-
-### Công việc chung
-
-Cả ba cùng thống nhất API giữa các module, thiết kế logic chuyển mode, review code chéo và kiểm thử tích hợp. Đặc biệt, phải bảo đảm trạng thái đèn an toàn khi chuyển mode và không để hai tuyến đường cùng Green.
-
-## 5. Hardware Mapping
-
-| Thiết bị | Kết nối trên board |
-|---|---|
-| Traffic Light 1 | D3–D4 |
-| Traffic Light 2 | D5–D6 |
-| Button Module 1 | D7–D8 |
-| Button Module 2 | D9–D10 |
-| DHT20 và LCD | I2C slot |
-| On-board LEDs | PA5, PC9 |
-| USER button | PC13 |
-
-Cần đối chiếu schematic của board để xác định chân STM32 tương ứng và kiểm tra thực tế tổ hợp tín hiệu của từng cụm đèn.
-
-## 6. Collaboration Rules
-
-- Mỗi thành viên commit bằng tài khoản GitHub cá nhân.
-- Phát triển trên feature branch, tạo Pull Request và review trước khi merge vào `dev`.
-- Thống nhất API/header trước khi triển khai các module phụ thuộc nhau.
-- Mỗi module cần có kiểm thử độc lập; sau đó cả nhóm thực hiện kiểm thử tích hợp.
-- FSM không gọi trực tiếp các hàm `HAL_*`; thao tác phần cứng phải đi qua supporting modules.
-
-## 7. Submission
-
-- **Report:** PDF theo `Template_Report_BTL_CO3009.docx`.
-- **Source code:** GitHub repository có README hướng dẫn build và flash; ghi rõ commit/tag nộp.
-- **Demo:** Trình diễn trực tiếp trên XNUCLEO-F103RB.
-
-**Deadline report và source code:** 04/12/2026.
+[Báo cáo](report/report.pdf) bao gồm cấu hình xung nhịp, thuật toán lập lịch, sơ đồ FSM, quy trình nạp và kết quả trên mạch. [Mã nguồn LaTeX](report/report.tex) dùng XeLaTeX. Các hình trong `docs/` là bản phác thảo thiết kế. Xem Chương 4 trong PDF để đối chiếu với bản firmware hiện tại.
