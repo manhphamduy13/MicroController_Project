@@ -12,12 +12,11 @@ Thư mục \texttt{traffic\_light/} chứa project STM32CubeIDE. Các tệp khai
 \item Trong STM32CubeIDE, chọn File $\to$ Import $\to$ General $\to$ Existing Projects into Workspace. Chọn trực tiếp \texttt{traffic\_light/} có cả \texttt{.project} và \texttt{.cproject}.
 \item Chọn Debug, chạy Project $\to$ Clean rồi Build Project. Kiểm tra tệp đầu ra \texttt{traffic\_light/Debug/traffic\_light.elf}.
 \end{enumerate}
-\textbf{Lưu ý.} Build trực tiếp từ mã C đã kiểm thử. Generate Code từ \texttt{.ioc} có thể ghi đè cấu hình HSI 8\,MHz trong \texttt{main.c}.
 \subsection{Kết quả biên dịch và chiếm dụng bộ nhớ}
 \label{subsec:build_memory}
 
 
-Lần build trên STM32CubeIDE mà nhóm ghi nhận mất 6,5\,s, với 0 lỗi và 4 cảnh báo \texttt{-Wformat-truncation} ở \texttt{format\_line2()}. Mỗi dòng LCD có bộ đệm 17 byte, gồm 16 ký tự và ký tự kết thúc. Mã giới hạn phần nguyên trước khi định dạng bằng \texttt{snprintf()}.
+Lần build trên STM32CubeIDE mà nhóm ghi nhận mất 6,5\,s, với 0 lỗi và 0 cảnh báo. Mỗi dòng LCD có bộ đệm 17 byte, gồm 16 ký tự và ký tự kết thúc. Mã giới hạn phần nguyên trước khi định dạng bằng \texttt{snprintf()}.
 
 Bảng~\ref{tab:memory_usage} tổng hợp kích thước các phân vùng bộ nhớ từ đầu ra \texttt{arm-none-eabi-size} so với dung lượng của vi điều khiển STM32F103RBT6 (Flash 128\,KB, SRAM 20\,KB).
 
@@ -29,26 +28,47 @@ Bảng~\ref{tab:memory_usage} tổng hợp kích thước các phân vùng bộ 
 \toprule
 Phân vùng & Kích thước (byte) & Tỷ lệ ước tính & Ý nghĩa \\
 \midrule
-\texttt{.text} & 25\,744 & -- & Mã lệnh chương trình và hằng số chỉ đọc \\
+\texttt{.text} & 27\,908 & -- & Mã lệnh chương trình và hằng số chỉ đọc \\
 \texttt{.data} & 120 & -- & Biến toàn cục có khởi tạo (nạp từ Flash sang RAM) \\
 \texttt{.bss} & 2\,696 & -- & Biến toàn cục không khởi tạo và hàng đợi \texttt{scheduler} \\
 \midrule
-Flash (\texttt{text}+\texttt{data}) & 25\,864 & $\approx$ 20,1\% / 128 KB & Dư gần bốn phần năm bộ nhớ chương trình \\
+Flash (\texttt{text}+\texttt{data}) & 28\,028 & $\approx$ 21,4\% / 128 KB & Dư gần bốn phần năm bộ nhớ chương trình \\
 SRAM (\texttt{data}+\texttt{bss}) & 2\,816 & $\approx$ 13,7\% / 20 KB & Phần lớn RAM còn trống cho stack khi gọi hàm \\
-Tổng (\texttt{dec} / \texttt{hex}) & 28\,560 / \texttt{0x6f90} & -- & Giá trị tổng do trình biên dịch báo cáo \\
+Tổng (\texttt{dec} / \texttt{hex}) & 30\,724 / \texttt{0x7804} & -- & Giá trị tổng do trình biên dịch báo cáo \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-\subsection{Quy trình nạp firmware bằng STM32CubeProgrammer}
+Bên cạnh RAM tĩnh từ \texttt{arm-none-eabi-size}, linker script \texttt{STM32F103RBTX\_FLASH.ld} dự phòng tối thiểu \texttt{\_Min\_Heap\_Size = 0x200} (512\,byte) và \texttt{\_Min\_Stack\_Size = 0x400} (1\,024\,byte). Bảng~\ref{tab:stack_usage} trích mức sử dụng stack tĩnh của từng hàm ứng dụng từ các tệp \texttt{.su} do GCC (\texttt{-fstack-usage}) sinh ra.
+
+\begin{table}[H]
+\centering
+\caption{Mức sử dụng stack tĩnh của một số hàm tiêu biểu (từ tệp \texttt{.su}).}
+\label{tab:stack_usage}
+\compacttable\begin{tabularx}{\linewidth}{@{}lrY@{}}
+\toprule
+Hàm & Stack (byte) & Ghi chú \\
+\midrule
+\texttt{SystemClock\_Config()} & 72 & Chỉ chạy một lần khi khởi động \\
+\texttt{lcd\_task()}, \texttt{format\_line2()} & 56 & Mỗi hàm chiếm 56\,byte frame riêng \\
+\texttt{SCH\_Dispatch\_Tasks()}, \texttt{SCH\_Delete\_Task()} & 48 & Mỗi hàm chiếm 48\,byte frame riêng \\
+\texttt{sch\_insert\_sorted()}, \texttt{dht20\_task()} & 40 & Mỗi hàm chiếm 40\,byte frame riêng \\
+\texttt{lcd\_write\_byte()}, \texttt{SCH\_Add\_Task()} & 32 & Mỗi hàm chiếm 32\,byte frame riêng \\
+\texttt{button\_reading()} & 24 & Quét và chống dội 4 nút nhấn \\
+\texttt{fsm\_automatic\_run()}, \texttt{fsm\_manual\_run()}, \texttt{fsm\_tuning\_run()} & 8 & Mỗi máy trạng thái chiếm 8\,byte \\
+\texttt{SCH\_Update()} & 4 & Chạy trong ngắt \texttt{TIM2} mỗi 10\,ms \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Các giá trị trong tệp \texttt{.su} chỉ phản ánh frame tĩnh riêng lẻ của từng hàm mã ứng dụng; khi chạy thực tế cần tính thêm phần stack động của lời gọi \texttt{snprintf()} trong thư viện \texttt{newlib} (không có trong \texttt{.su} ứng dụng) cùng phần context frame khi ngắt \texttt{TIM2} chen ngang. Với hơn 17\,KB SRAM còn trống sau phần tĩnh, hệ thống vẫn dư biên độ an toàn cho stack.
+
+\clearpage\subsection{Quy trình nạp firmware bằng STM32CubeProgrammer}
 \label{subsec:flashing}
 
-Nạp mã qua cổng \textbf{STLink} (cổng Micro-USB bên phải cạnh trên board, sát chữ \texttt{LOTUS VN}). Cổng \texttt{USB} nằm ở giữa không dùng để nạp. Trước khi nạp, mở phần mềm STM32CubeProgrammer, chọn giao tiếp \texttt{ST-LINK} ở chế độ \texttt{SWD} rồi bấm \texttt{Connect} để nhận dạng chip STM32F103RB.
+Nạp mã qua cổng \textbf{STLink} (cổng Micro-USB bên phải cạnh trên board, sát chữ \texttt{LOTUS VN}). Cổng \texttt{USB} nằm ở giữa không dùng để nạp. Mở STM32CubeProgrammer, chọn \texttt{ST-LINK} ở chế độ \texttt{SWD} rồi bấm \texttt{Connect} để nhận dạng chip STM32F103RB. Trong \textit{Erasing \& Programming}, chọn tệp ELF vừa build, bật \textit{Verify programming} và \textit{Run after programming} rồi bắt đầu nạp. Sau khi xác minh, chọn \texttt{Disconnect}. Khi firmware chạy, \texttt{LD2} đảo trạng thái mỗi 500\,ms.
 
-
-Trong Erasing \& Programming, chọn tệp ELF vừa build, bật Verify programming và Run after programming rồi bắt đầu nạp. Sau khi xác minh, chọn Disconnect. Khi firmware chạy, LD2 đảo trạng thái mỗi 500\,ms.
-
-\clearpage\subsection{Vận hành và kiểm tra một chu kỳ}
+\subsection{Vận hành và kiểm tra một chu kỳ}
 \begin{enumerate}[nosep,leftmargin=*]\small
 \item Reset. Khi Auto bắt đầu, tuyến 1 đỏ, tuyến 2 xanh. Đỏ mặc định dài 5\,s.
 \item Nhấn D7 để vào SET RED. Nhấn D9 ba lần, thả nút giữa các lần nhấn. Giá trị tạm tăng lên 8\,s.

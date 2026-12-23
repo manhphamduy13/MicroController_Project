@@ -1,7 +1,112 @@
 \section{Thiết kế phần cứng và cấu hình vi điều khiển}
 \label{sec:hardware}
 
-Phân hệ phần cứng dựa trên board \textbf{XNUCLEO-F103RB (LOTUS VN)} gắn kèm Grove Base Shield màu đen theo chuẩn chân Arduino Uno. Mọi kết nối dây được đối chiếu trực tiếp với sơ đồ nguyên lý và tệp cấu hình \texttt{traffic\_light/traffic\_light.ioc}.
+Phân hệ phần cứng dựa trên board \textbf{XNUCLEO-F103RB (LOTUS VN)} gắn kèm Grove Base Shield màu đen theo chuẩn chân Arduino Uno. Mọi kết nối dây được đối chiếu trực tiếp với sơ đồ nguyên lý và cấu hình khởi tạo ngoại vi trong mã nguồn \texttt{traffic\_light/}. Hình~\ref{fig:hw-block-diagram} trình bày sơ đồ khối tổng quan của toàn bộ hệ thống phần cứng.
+
+\begin{figure}[H]
+    \centering
+    \resizebox{\linewidth}{!}{%
+    \begin{tikzpicture}[
+        mcu/.style={
+            rectangle, rounded corners=4pt, draw=black!80, very thick,
+            fill=blue!10, minimum width=3.8cm, minimum height=3.4cm,
+            align=center, font=\small
+        },
+        blk/.style={
+            rectangle, rounded corners=3pt, draw=black!75, thick,
+            minimum width=3.9cm, minimum height=1.0cm,
+            align=center, font=\footnotesize
+        },
+        pwr/.style={
+            rectangle, rounded corners=3pt, draw=black!75, thick,
+            fill=red!8, minimum width=6.8cm, minimum height=0.9cm,
+            align=center, font=\footnotesize
+        },
+        i2cdev/.style={
+            rectangle, rounded corners=3pt, draw=black!75, thick,
+            fill=orange!10, minimum width=3.6cm, minimum height=0.9cm,
+            align=center, font=\footnotesize
+        },
+        pinlbl/.style={
+            font=\scriptsize, align=center, inner sep=1.5pt
+        },
+        arr/.style={->, >=latex, thick, draw=black!70},
+        biarr/.style={<->, >=latex, thick, draw=black!70}
+    ]
+        % Nguon & Debug phia tren
+        \node[pwr] (pwr) at (0, 3.15) {
+            \textbf{Nguồn \& Nạp (ST-LINK)}\\
+            \scriptsize USB 5\,V $\rightarrow$ Shield (3.3\,V/5\,V) \textbar{} SWD: \texttt{PA13}, \texttt{PA14}
+        };
+
+        % MCU trung tam
+        \node[mcu] (mcu) at (0, 0) {
+            \textbf{STM32F103RB}\\[2pt]
+            \scriptsize XNUCLEO-F103RB\\
+            \scriptsize (LOTUS VN)\\[5pt]
+            \scriptsize \textbf{Clock:} HSI 8\,MHz\\
+            \scriptsize \textbf{Tick:} \texttt{TIM2} (10\,ms)\\
+            \scriptsize \textbf{Bus:} \texttt{I2C1} (100\,kHz)\\
+            \scriptsize \textbf{Logic:} 3.3\,V
+        };
+
+        % Ben trai: ngo ra den & LED on-board
+        \node[blk, fill=green!10] (tl1) at (-6.5, 1.35) {
+            \textbf{Đèn giao thông 1 (\texttt{TL1})}\\
+            \scriptsize \texttt{ACLAB\_HCMUT} (2-bit A/B)
+        };
+        \node[blk, fill=green!10] (tl2) at (-6.5, 0) {
+            \textbf{Đèn giao thông 2 (\texttt{TL2})}\\
+            \scriptsize \texttt{ACLAB\_HCMUT} (2-bit A/B)
+        };
+        \node[blk, fill=gray!12] (onb) at (-6.5, -1.35) {
+            \textbf{On-board LEDs \& Nút}\\
+            \scriptsize \texttt{LD2} (\texttt{PA5}), \texttt{PC9}, \texttt{B1} (\texttt{PC13})
+        };
+
+        % Ben phai: 2 module nut nhan
+        \node[blk, fill=yellow!14] (btn1) at (6.5, 0.85) {
+            \textbf{Module nút nhấn 1}\\
+            \scriptsize \texttt{BTN\_0} (Mode), \texttt{BTN\_1} (Auto/$-1$s)
+        };
+        \node[blk, fill=yellow!14] (btn2) at (6.5, -0.85) {
+            \textbf{Module nút nhấn 2}\\
+            \scriptsize \texttt{BTN\_2} (Next/$+1$s), \texttt{BTN\_3} (Save)
+        };
+
+        % Phia duoi: Bus I2C1 dung chung
+        \node[i2cdev] (dht) at (-2.7, -3.95) {
+            \textbf{Cảm biến DHT20}\\
+            \scriptsize I2C addr: \texttt{0x38}
+        };
+        \node[i2cdev] (lcd) at (2.7, -3.95) {
+            \textbf{OhStem LCD1602}\\
+            \scriptsize I2C addr: \texttt{0x21} (5\,V)
+        };
+
+        % Ket noi nguon
+        \draw[arr, draw=red!70!black] (pwr.south) -- (mcu.north);
+
+        % Ket noi trai (GPIO Output) - nhan 2 dong tranh cham block
+        \draw[arr] (mcu.west |- tl1.east) -- node[pinlbl, above=2pt] {\texttt{D3/D4}\\\texttt{PB3, PB5*}} (tl1.east);
+        \draw[arr] (mcu.west |- tl2.east) -- node[pinlbl, above=2pt] {\texttt{D5/D6}\\\texttt{PB4, PB10}} (tl2.east);
+        \draw[biarr] (mcu.west |- onb.east) -- node[pinlbl, above=2pt] {\texttt{PA5, PC9}\\\texttt{PC13}} (onb.east);
+
+        % Ket noi phai (GPIO Input Pull-Up) - nhan 2 dong tranh cham block
+        \draw[arr] (btn1.west) -- node[pinlbl, above=2pt] {\texttt{D7/D8}\\\texttt{PA8, PA9}} (mcu.east |- btn1.west);
+        \draw[arr] (btn2.west) -- node[pinlbl, above=2pt] {\texttt{D9/D10}\\\texttt{PC7, PB6}} (mcu.east |- btn2.west);
+
+        % Bus I2C1 dung chung
+        \draw[thick, draw=orange!80!black] (mcu.south) -- (0, -2.95);
+        \node[font=\scriptsize, text=orange!70!black, fill=white, inner sep=2pt] at (0, -2.32) {\texttt{I2C1 (D14/D15): PB9 SDA, PB8 SCL [FT]}};
+        \draw[thick, draw=orange!80!black] (-2.7, -2.95) -- (2.7, -2.95);
+        \draw[biarr, draw=orange!80!black] (-2.7, -2.95) -- (dht.north);
+        \draw[biarr, draw=orange!80!black] (2.7, -2.95) -- (lcd.north);
+    \end{tikzpicture}%
+    }
+    \caption{Sơ đồ khối phần cứng tổng quan hệ thống đèn giao thông trên XNUCLEO-F103RB (*\texttt{PB5} không phải chân \texttt{FT}).}
+    \label{fig:hw-block-diagram}
+\end{figure}
 
 \subsection{Ánh xạ chân Arduino và STM32F103RB}
 
@@ -39,7 +144,7 @@ Cần chú ý hai chân \texttt{PA13} (\texttt{SWDIO}) và \texttt{PA14} (\textt
 
 Board XNUCLEO-F103RB bản LOTUS VN có hai cổng Micro-USB nằm ở cạnh trên. Cổng \textbf{\texttt{STLink}} ở bên phải (gần chữ \texttt{LOTUS VN} và nút \texttt{RST}) vừa cấp nguồn vừa nạp firmware. Cổng \texttt{USB} ở giữa không dùng trong quá trình nạp code.
 
-Trên cạnh trái Grove Base Shield có công tắc gạt chọn mức nguồn \texttt{3.3V/5V}. Vi điều khiển STM32F103RB hoạt động ở mức logic 3.3\,V, nhưng màn hình OhStem I2C LCD cần nguồn 5\,V thì chữ mới hiện rõ độ tương phản và đèn nền đủ sáng. Cảm biến DHT20 cũng hỗ trợ dải nguồn rộng từ 2.2\,V đến 5.5\,V, tuy vậy khi gạt shield sang 5\,V vẫn nên kiểm tra kỹ module thực tế và các trở kéo lên trên bus I2C để tránh ép áp ngược lên chân không chịu 5\,V.
+Trên cạnh trái Grove Base Shield có công tắc gạt chọn mức nguồn \texttt{3.3V/5V}. Vi điều khiển STM32F103RB hoạt động ở mức logic 3.3\,V, nhưng màn hình OhStem I2C LCD cần nguồn 5\,V thì chữ mới hiện rõ độ tương phản và đèn nền đủ sáng. Cảm biến DHT20 cũng hỗ trợ dải nguồn rộng từ 2.2\,V đến 5.5\,V. Theo bảng \textit{Pin Definitions} trong datasheet STM32F103xB (DS5319), hai chân bus I2C (\texttt{PB8}, \texttt{PB9}) thuộc nhóm \texttt{FT} (5\,V-tolerant) và đang cấu hình \texttt{GPIO\_MODE\_AF\_OD} nên việc kéo lên 5\,V ở bus I2C không gây hỏng chip. Ngược lại, chân \texttt{PB5} (\texttt{TL1\_B}) \textbf{không} thuộc nhóm \texttt{FT} (chỉ chịu tối đa $V_{DD} + 0{,}3\,\text{V} \approx 3{,}6\,\text{V}$). Dù \texttt{PB5} đang cấu hình \texttt{Output Push-Pull} để xuất tín hiệu điều khiển đèn, khi gạt toàn bộ shield sang 5\,V vẫn cần kiểm tra mạch đầu vào của module \texttt{ACLAB\_HCMUT} không có trở kéo lên 5\,V và xác nhận mức điện áp cao $V_{OH} \approx 3{,}3\,\text{V}$ của STM32 đạt ngưỡng $V_{IH}$ khi module cấp nguồn 5\,V.
 
 Ba nhóm ngoại vi cắm rời có thứ tự chân trên mặt PCB không hoàn toàn đồng nhất. Bảng~\ref{tab:modules-hw} ghi lại chính xác thứ tự giắc cắm cùng các thông số nhận diện thực tế.
 
@@ -79,7 +184,7 @@ T_{\text{tick}} = \frac{(\text{PSC} + 1) \times (\text{ARR} + 1)}{f_{\text{TIM}}
 \end{equation}
 
 
-Trong tệp \texttt{traffic\_light.ioc}, nguồn PLL lấy từ HSE và SYSCLK chọn PLL. Trên kit thử nghiệm, nhóm đã sửa \texttt{SystemClock\_Config()} trong \texttt{main.c} để chọn trực tiếp HSI 8\,MHz. AHB và APB2 chia 1, APB1 chia 2. Clock của TIM2 bằng hai lần clock APB1, tức 8\,MHz. Khi build lại cần giữ nguyên cấu hình trong mã C.
+Trong hàm \texttt{SystemClock\_Config()} của \texttt{main.c}, hệ thống sử dụng trực tiếp nguồn xung nội HSI 8\,MHz. Bộ chia AHB và APB2 đặt bằng 1, APB1 đặt bằng 2. Do quy tắc nhân đôi khi bộ chia APB1 khác 1, clock cấp cho \texttt{TIM2} vẫn đạt $f_{\text{TIM}} = 2 \times 4\,\text{MHz} = 8\,\text{MHz}$, bảo đảm chu kỳ ngắt chính xác 10\,ms.
 
 \clearpage\clearpage\subsection{Cấu hình GPIO và ánh xạ ngoại vi}
 Trong \texttt{MX\_GPIO\_Init()}, PB10, PB3, PB4 và PB5 là bốn đầu ra điều khiển đèn. PC7, PA8, PA9 và PB6 là đầu vào kéo lên. Khi nhấn, tín hiệu xuống mức thấp. Các đoạn trích dưới đây chỉ giữ phần cấu hình liên quan.

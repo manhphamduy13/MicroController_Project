@@ -153,7 +153,7 @@ Nếu D cùng hạn với B, điều kiện so sánh không dừng ở B. Vòng 
 \clearpage\subsubsection{Xóa tác vụ và cập nhật trong ngắt}
 \texttt{SCH\_Delete\_Task()} tìm tác vụ theo ID. Nếu ID không hợp lệ hoặc không tồn tại, hàm trả về \texttt{ERROR\_SCH\_CANNOT\_DELETE\_TASK}. Khi tìm thấy, hàm giữ lại độ trễ của phần tử bị xóa và cộng vào phần tử kế tiếp, nếu có. Mã thành công là \texttt{ERROR\_NONE} (0).
 
-\begin{lstlisting}[language=C,caption={Trích phần dồn mảng và bù độ trễ khi đã tìm được vị trí pos.}]
+\begin{lstlisting}[language=C,caption={Trích phần dồn mảng và bù độ trễ khi đã tìm được vị trí pos.},basicstyle=\ttfamily\scriptsize,aboveskip=4pt,belowskip=4pt]
 uint32_t removed_delay = SCH_tasks_G[pos].Delay;
 
 for (uint32_t i = pos; i + 1U < g_task_count; i++)
@@ -173,9 +173,9 @@ sch_exit_critical(primask);
 return ERROR_NONE;
 \end{lstlisting}
 
-TIM2 chỉ cập nhật phần tử đầu. Khi độ trễ về 0, bộ lập lịch tăng \texttt{RunMe}. Các khoảng cách phía sau không thay đổi theo thời gian, vì vậy số thao tác trong ngắt độc lập với số tác vụ.
+TIM2 chỉ cập nhật phần tử đầu. Khi độ trễ về 0, bộ lập lịch tăng \texttt{RunMe}. Các khoảng cách phía sau không thay đổi theo thời gian, vì vậy số thao tác trong ngắt độc lập với số tác vụ. Về đồng bộ hóa bộ nhớ, \texttt{SCH\_tasks\_G} và \texttt{g\_task\_count} không khai báo \texttt{volatile}, nhưng mọi truy cập từ vòng lặp chính đều nằm trong \texttt{sch\_enter\_critical()} và \texttt{sch\_exit\_critical()}, vốn gọi \texttt{\_\_disable\_irq()} và \texttt{\_\_set\_PRIMASK()} của CMSIS (\texttt{cmsis\_gcc.h}) có sẵn \texttt{\_\_ASM volatile (... : : : "memory")} đóng vai trò \textit{compiler memory barrier}.
 
-\begin{lstlisting}[language=C,caption={Cập nhật hàng đợi trong ngắt TIM2.}]
+\begin{lstlisting}[language=C,caption={Cập nhật hàng đợi trong ngắt TIM2.},basicstyle=\ttfamily\scriptsize,aboveskip=4pt,belowskip=4pt]
 void SCH_Update(void)
 {
     if (g_task_count > 0U && SCH_tasks_G[0].pTask != NULL)
@@ -237,7 +237,12 @@ void SCH_Dispatch_Tasks(void)
 }
 \end{lstlisting}
 
-Bộ điều phối khôi phục PRIMASK trước khi chạy tác vụ. Tác vụ chậm vẫn có thể làm trễ những tác vụ chờ phía sau.
+Bộ điều phối khôi phục PRIMASK trước khi chạy tác vụ. Tuy nhiên, vì các hàm I2C hiện dùng truyền nhận đồng bộ (\textit{blocking}), có hai rủi ro thời gian thực cần lưu ý:
+\begin{itemize}[leftmargin=*,nosep]
+\item \textbf{Áp lực lên ngân sách tick 10\,ms:} Bus \texttt{I2C1} chạy ở tốc độ 100\,kHz ($\approx 90\text{--}100\,\mu\text{s/byte}$). Trong \texttt{lcd.c}, mỗi lệnh hoặc ký tự qua bộ mở rộng PCF8574 (chế độ 4-bit) gọi \texttt{HAL\_I2C\_Master\_Transmit()} gửi 4 byte dữ liệu (cộng 1 byte địa chỉ I2C). Một dòng 16 ký tự kèm lệnh đặt con trỏ tốn khoảng $17 \times 5 = 85\,\text{byte}$ ($\approx 7{,}7\text{--}8{,}5\,\text{ms}$ riêng thời gian trên bus); nếu cả hai dòng cùng đổi một lúc, thời gian có thể vượt 15\,ms. Trường hợp xấu nhất khi DHT20 hoặc LCD mất phản hồi, giá trị timeout 20\,ms (\texttt{DHT20\_I2C\_TIMEOUT\_MS}, \texttt{LCD\_I2C\_TIMEOUT\_MS}) sẽ giữ CPU trong 2 chu kỳ tick.
+\item \textbf{Trượt pha tích lũy (\textit{cumulative drift}):} \texttt{SCH\_Update()} chỉ giảm \texttt{Delay} của phần tử đầu \texttt{SCH\_tasks\_G[0]}. Khi một tác vụ chạy lố nhiều tick, \texttt{RunMe} của phần tử đầu tăng lên lớn hơn 1, nhưng \texttt{Delay} của các phần tử phía sau không được giảm bù. Khi \texttt{SCH\_Dispatch\_Tasks()} lấy phần tử đầu ra và chèn lại với \texttt{Delay = Period}, phần tick bị lỡ (\texttt{RunMe > 1}) bị bỏ qua và toàn bộ các tác vụ đứng sau bị dời mốc thời gian về sau.
+\end{itemize}
+Trong phạm vi bài tập lớn, việc dàn tải độ trễ ban đầu và chỉ ghi lại dòng LCD khi nội dung thay đổi giúp giảm xác suất dồn tải; giải pháp triệt để hơn cho các phiên bản sau là chuyển I2C sang ngắt/DMA hoặc theo dõi số tick bị lỡ để bù pha.
 \clearpage\subsection{Phân bổ tác vụ và khởi động an toàn}
 \label{subsec:task-allocation}
 
